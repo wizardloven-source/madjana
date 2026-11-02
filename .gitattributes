@@ -1,0 +1,28 @@
+# Default: treat as text and normalize line endings
+* text=auto
+
+# Explicitly text files
+*.md text
+*.txt text
+*.dart text
+*.sql text
+*.yml text
+*.yaml text
+*.json text
+*.sh text
+*.ps1 text
+
+# Binary files (never touch)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.apk binary
+*.ipa binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
