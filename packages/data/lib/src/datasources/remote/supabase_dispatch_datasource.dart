@@ -1,7 +1,7 @@
 ﻿import 'package:core/core.dart';
 import 'supabase_api.dart';
 
-/// ظ…طµط¯ط± ط¨ظٹط§ظ†ط§طھ ط§ظ„طھط®ط±ظٹط¬ ط¹ط¨ط± Supabase
+/// مصدر بيانات التخريج عبر Supabase
 class SupabaseDispatchDatasource {
   final SupabaseApi _api;
 
@@ -17,7 +17,7 @@ class SupabaseDispatchDatasource {
     return data['id'] as String;
   }
 
-  /// ط±ظپط¹ ظ…ط¬ظ…ظˆط¹ط© ط³ط¬ظ„ط§طھ
+  /// رفع مجموعة سجلات
   Future<BatchUploadResult> insertBatch(List<DispatchModel> records) async {
     final successIds = <String>[];
     final failedIds = <String>[];
@@ -32,7 +32,7 @@ class SupabaseDispatchDatasource {
     return BatchUploadResult(successIds: successIds, failedIds: failedIds);
   }
 
-  /// ط¥ط¶ط§ظپط©/طھط­ط¯ظٹط« ط²ط¨ظˆظ† (UPSERT ط¨ظ†ظپط³ ط§ظ„ظ…ط¹ط±ظ‘ظپ ط§ظ„ظ…ط­ظ„ظٹ ط­طھظ‰ طھطھط·ط§ط¨ظ‚ ط§ظ„ظ…ط²ط§ظ…ظ†ط©)
+  /// إضافة/تحديث زبون (UPSERT بنفس المعرّف المحلي حتى تتطابق المزامنة)
   Future<void> insertCustomer(String id, CustomerModel customer) async {
     final payload = customer.toJson()..['id'] = id;
     await _api
@@ -41,7 +41,7 @@ class SupabaseDispatchDatasource {
         .run();
   }
 
-  /// طھط¹ط¯ظٹظ„ ط¨ظٹط§ظ†ط§طھ ط²ط¨ظˆظ† ظپظٹ ط§ظ„ط³ط­ط§ط¨ط©
+  /// تعديل بيانات زبون في السحابة
   Future<void> updateCustomer(CustomerModel customer) async {
     final id = customer.id;
     if (id == null) return;
@@ -57,19 +57,20 @@ class SupabaseDispatchDatasource {
         .run();
   }
 
-  /// ط­ط°ظپ ط²ط¨ظˆظ† ظ…ظ† ط§ظ„ط³ط­ط§ط¨ط©
+  /// حذف زبون من السحابة
   Future<void> deleteCustomer(String id) async {
     await _api.from('customers').delete().eq('id', id).run();
   }
 
   /// جلب الزبائن
   ///
-  /// لا يُطبَّق مرشح farm_id هنا: نطاق الرؤية تحدده RLS (المدير يرى
-  /// الزبائن العامة في كل المداجن + زبائن مدجنته، والعامل يرى العامة + مدجنته).
+  /// نطبق فلتراً ذكياً: نجلب زبائن المزرعة المحددة + الزبائن العامة (is_global).
+  /// هذا يمنع تسريب بيانات المزارع الأخرى حتى لو سمحت سياسات RLS بذلك.
   Future<List<CustomerModel>> getCustomers(String farmId) async {
     final data = await _api
         .from('customers')
         .select()
+        .or('farm_id.eq.$farmId,is_global.eq.true') // ✅ الفلتر الذكي
         .order('name')
         .get();
 
