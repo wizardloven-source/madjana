@@ -1,65 +1,52 @@
 # Dependencies
 node_modules/
 
-# Environment
+# Environment (CRITICAL - Never commit these)
 .env
 .env.local
 .env.*
+*.env
+!.env.example
 
 # Logs and temp files
 *.log
 *.tmp
 
-# Editors
+# Editors & IDEs
 .vscode/
+.idea/
+*.iml
 
-# Flutter
+# Flutter & Dart
 .dart_tool/
 build/
 **/build/
 .packages
 *.dill
 .kotlin/
-
-# Flutter test coverage output
 coverage/
-
-# Flutter build outputs
 *.apk
 *.aab
 *.ipa
 *.app
 
-# IDE
-.idea/
-*.iml
-
-# OS
+# OS Files
 .DS_Store
 Thumbs.db
 
-# Supabase CLI local state (project link, cached CLI versions)
+# Supabase CLI local state
 supabase/.temp/
+
 # Python
 __pycache__/
 *.pyc
 
-# scratch/analysis files (never commit)
+# Scratch/analysis files
 analyze_err.txt
 analyze_out.txt
 fix_do_block.py
 
-# deployment backups
+# Deployment backups & quarantined SQL
 backups/
-
-# quarantined SQL: Supabase-only Vault variants of M6a/M6b (see docs/DEPLOYMENT.md §7)
 *.sqlegacy
-backup_*.sql 
-.env 
-*.env 
-.env 
-*.env 
-apps/mobile/build/ 
-apps/desktop/build/ 
-apps/desktop/build/ 
-apps/mobile/build/ 
+backup_*.sql
