@@ -69,6 +69,9 @@ class OpeningBalanceRepositoryImpl implements OpeningBalanceRepository {
     } catch (e) {
       debugPrint('madjana: opening balance remote upsert offline: $e');
       // بدون اتصال: يبقى محلياً ويُرفع لاحقاً
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('حفظ رصيد التجهيز', e),
+      );
     }
   }
 
@@ -79,6 +82,11 @@ class OpeningBalanceRepositoryImpl implements OpeningBalanceRepository {
       await _remoteDatasource.delete(farmId, flockId);
     } catch (e) {
       debugPrint('madjana: opening balance remote delete offline: $e');
+      // الرصيد ما زال مطلوباً في التقارير؛ المستخدم يجب أن يعرف أنه لم يُحذف
+      // من الخادم بعد.
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف رصيد التجهيز من الخادم', e),
+      );
     }
   }
 }

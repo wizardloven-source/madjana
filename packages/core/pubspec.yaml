@@ -6,7 +6,10 @@ environment:
   sdk: '>=3.0.0 <4.0.0'
 
 dependencies:
-  intl: 0.20.2
+  # قيد مرن عمداً: `flutter_localizations` في Flutter 3.50.3 يطلب intl ^0.20.3،
+  # والتثبيت الحرفي 0.20.2 كان يمنع حل اعتماديات apps/desktop وapps/mobile كلياً.
+  # الأقل أثراً: نافذة متوافقة مع SDK الحالي بدل تثبيت إصدار واحد.
+  intl: ^0.20.2
 
 dev_dependencies:
   test: ^1.25.0

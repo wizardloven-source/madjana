@@ -103,24 +103,53 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  /// تحديد المدجنة النشطة للمستخدم الحالي (من قائمة مداجنه المرتبطة)
-  Future<void> setActiveFarm(String farmId) async {
+  /// تحديد المدجنة النشطة للمستخدم الحالي (من قائمة مداجنه المرتبطة).
+  ///
+  /// يُرجع `true` فقط إذا **أكّد الخادم** التبديل. كان هذا التابع تفاؤلياً:
+  /// يبتلع رفض الخادم بـ`debugPrint` ثم يُثبّت المدجنة المطلوبة في `state`
+  /// على أي حال. النتيجة أن العامل كان يرى اسم مدجنة ليس عضواً فيها، بينما
+  /// `users.farm_id` على الخادم لم يتغيّر، فتُحفظ سجلاته محلياً تحت مدجنة
+  /// تُرفض كلها لاحقاً بـ`AUTHORIZATION_DENIED` — بلا أي مسار إصلاح من الجهاز.
+  ///
+  /// النمط الآن مطابق لسطح المكتب (`apps\desktop\...\auth_provider.dart:116–135`):
+  /// لا يُمسّ `state` ولا `syncProvider.farmId` إلا بعد تأكيد الخادم، ونأخذ
+  /// المدجنة التي أعادها الخادم لا المدجنة المطلوبة (قد تختلف).
+  Future<bool> setActiveFarm(String farmId) async {
     final user = state.currentUser;
-    if (user == null) return;
-    try {
-      await _repository.setActiveFarm(farmId);
-      // تحديث farmId في مزامنة السحابة لضمان سحب التغييرات للمزرعة الجديدة
-      await _ref.read(syncProvider.notifier).setFarmId(farmId);
-    } catch (e) {
-      debugPrint('madjana: auth setActiveFarm: $e');
+    if (user == null) return false;
+
+    // حارس محلي: لا تُطلب مدجنة ليست ضمن عضويّات المستخدم المعروفة.
+    // هذا يمنع النداء أصلاً في الحالة الشائعة (نقر على مدجنة غير مسموحة)
+    // ويوفّر رحلة شبكة سترفض حتماً.
+    if (user.farmIds.isNotEmpty && !user.farmIds.contains(farmId)) {
+      debugPrint('madjana: setActiveFarm($farmId): not in user.farmIds');
+      return false;
     }
-    if (!mounted) return;
+    if (farmId == user.farmId) return true;
+
+    UserModel? updated;
+    try {
+      updated = await _repository.setActiveFarm(farmId);
+    } catch (e) {
+      debugPrint('madjana: auth setActiveFarm($farmId) failed: $e');
+      return false;
+    }
+    // `null` يعني أن الخادم لم يقبل التبديل (أو لا جلسة بعيدة).
+    if (updated == null) return false;
+
+    final confirmedFarmId = (updated.farmId ?? '').trim();
+    if (confirmedFarmId.isEmpty) return false;
+
+    if (!mounted) return false;
+    // نأخذ قيمة الخادم، ونحفظ قائمة العضويّات كما كانت (الخادم لا يعيدها).
     state = AuthState(
-      currentUser: user.copyWith(
-        farmId: farmId,
-        farmIds: user.farmIds,
-      ),
+      currentUser: updated.copyWith(farmIds: user.farmIds),
     );
+    // لا تُحدَّث مزامنة السحابة إلا بعد التأكيد: `setFarmId` يُطلق سحباً
+    // ورفعاً فورياً على المدجنة، فلو نُفّذ قبل التأكيد لرفع سجلات إلى مدجنة
+    // لم يُقبل الانتقال إليها.
+    _ref.read(syncProvider.notifier).setFarmId(confirmedFarmId);
+    return confirmedFarmId == farmId;
   }
 
   /// تسجيل الخروج

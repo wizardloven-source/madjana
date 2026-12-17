@@ -207,11 +207,10 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: 'رفع البيانات تلقائياً عند توفر الإنترنت',
             trailing: Switch(
               value: autoSync,
-              onChanged: (v) {
-                ref.read(autoSyncProvider.notifier).toggle(v);
-                // ربط الإعداد بمحرك المزامنة الفعلي (إيقاف/تشغيل المؤقت الدوري)
-                ref.read(syncProvider.notifier).setAutoSync(v);
-              },
+              // م4: مسار واحد فقط — المحرك نفسه يحفظ الإعداد ويشغّل/يوقف
+              // المؤقت، ولا يكتب أحد المفتاح خارج SyncNotifier.
+              onChanged: (v) =>
+                  ref.read(autoSyncControllerProvider).toggle(v),
             ),
           ),
           const Divider(),

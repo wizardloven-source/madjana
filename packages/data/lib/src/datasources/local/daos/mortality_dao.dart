@@ -10,7 +10,11 @@ class MortalityDao {
 
   Future<String> insert(MortalityModel record) async {
     final db = await LocalDatabase.database;
-    final id = _uuid.v4();
+    // ═══ PHASE 3 ═══
+    // إن حمل النموذج معرّفاً مسبقاً نستخدمه بدل توليد آخر. الشاشة تحتاجه
+    // لتشتق مسار تخزين الصورة من معرّف السجل نفسه، بدل رفعها بمسار فيه
+    // فجوة (`farms/x/mortality//file.jpg`) ثم محاولة ربطها لاحقاً.
+    final id = record.id ?? _uuid.v4();
 
     await db.insert(_table, {
       'id': id,
@@ -35,19 +39,132 @@ class MortalityDao {
       recordId: id,
       action: 'INSERT',
       farmId: record.farmId,
-      payload: {
-        'flock_id': record.flockId,
-        'date': record.date.toIso8601String().split('T').first,
-        'count': record.count,
-        'reason': record.reason.dbValue,
-        'reason_other': record.reasonOther,
-        'notes': record.notes,
-        'section_no': record.sectionNo,
-        'worker_id': record.workerId,
-      },
+      payload: _syncPayload(record),
     );
 
     return id;
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// حمولة المزامنة لسجل النفوق.
+  ///
+  /// `image_url` كان **مستبعداً عمداً** من هذه الحمولة، بينما الخادم يقبله
+  /// ضمن قائمة أعمدة الجدول المسموح بها
+  /// (`ARRAY['flock_id','date','count','reason','reason_other','notes',
+  /// 'image_url','section_no','worker_id']`). النتيجة: حتى لو نجح رفع الصورة
+  /// إلى التخزين، بقي عمود `image_url` فارغاً على الخادم، فتُفقد الصورة من
+  /// منظور أي جهاز آخر. أُضيف الحقل الآن — لكن **بشرطين**:
+  /// 1. ألا تكون القيمة مسار ملف محلي (`file://` أو `C:\...`)، لأن الخادم
+  ///    سيخزّن مسار جهاز العامل الذي لا معنى له عند غيره.
+  /// 2. أن تكون رابطاً بعيداً فعلياً (http/https).
+  static Map<String, dynamic> _syncPayload(MortalityModel record) {
+    final payload = <String, dynamic>{
+      'flock_id': record.flockId,
+      'date': record.date.toIso8601String().split('T').first,
+      'count': record.count,
+      'reason': record.reason.dbValue,
+      'reason_other': record.reasonOther,
+      'notes': record.notes,
+      'section_no': record.sectionNo,
+      'worker_id': record.workerId,
+    };
+    final imageUrl = record.imageUrl;
+    if (imageUrl != null && _isRemoteUrl(imageUrl)) {
+      payload['image_url'] = imageUrl;
+    }
+    return payload;
+  }
+
+  static bool _isRemoteUrl(String value) {
+    if (!value.startsWith('http://') && !value.startsWith('https://')) {
+      return false;
+    }
+    return Uri.tryParse(value)?.hasAuthority ?? false;
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// تثبيت رابط الصورة على سجل محفوظ مسبقاً، بعد نجاح رفعٍ متأخر
+  /// (إعادة محاولة أو رفع بعد رجوع الشبكة).
+  ///
+  /// يحدّث الصفّ محلياً **ويُدرج عملية UPDATE في طابور المزامنة** بحيث يصل
+  /// الرابط إلى الخادم. بدون ذلك يبقى `image_url` فارغاً على الخادم للأبد.
+  /// لا يُنشئ نسخة إصدار جديدة إن كان الرابط نفسه مسجّلاً بالفعل.
+  Future<bool> updateImageUrl(String id, String imageUrl) async {
+    if (!_isRemoteUrl(imageUrl)) return false;
+
+    final db = await LocalDatabase.database;
+    final existing = await db.query(
+      _table,
+      columns: ['image_url', 'version', 'farm_id'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isEmpty) return false;
+    if (existing.first['image_url'] == imageUrl) return true;
+
+    final version = (existing.first['version'] as int?) ?? 1;
+    final farmId = existing.first['farm_id'] as String?;
+
+    await db.update(
+      _table,
+      {
+        'image_url': imageUrl,
+        // الصورة صارت على الخادم — لم تبق حاجة للمسار المحلي.
+        'pending_image_path': null,
+        'sync_status': SyncStatus.pending.name,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+
+    await LocalDatabase.enqueueChange(
+      tableName: _table,
+      recordId: id,
+      action: 'UPDATE',
+      farmId: farmId,
+      previousVersion: version,
+      payload: {'image_url': imageUrl},
+    );
+
+    return true;
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// تسجيل مسار صورة محلية فشل رفعها (حتى لا تُفقد الصورة نهائياً).
+  ///
+  /// كان فشل الرفع يعني فقداناً صامتاً: لا طابور رفع ولا عمود يحفظ المسار.
+  /// العمود `pending_image_path` محلي فقط — لا يُرسل في المزامنة.
+  Future<void> setPendingImagePath(String id, String? localPath) async {
+    final db = await LocalDatabase.database;
+    await db.update(
+      _table,
+      {'pending_image_path': localPath},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// السجلات التي لها صورة معلّقة (فشل رفعها) ولم يُثبَّت لها رابط بعد.
+  Future<List<Map<String, String>>> getPendingImageUploads() async {
+    final db = await LocalDatabase.database;
+    final rows = await db.query(
+      _table,
+      columns: ['id', 'pending_image_path', 'farm_id'],
+      where:
+          "pending_image_path IS NOT NULL AND pending_image_path != '' "
+          "AND (image_url IS NULL OR image_url = '')",
+      orderBy: 'created_at DESC',
+    );
+    return rows
+        .map((row) => {
+              'id': row['id'] as String,
+              'path': row['pending_image_path'] as String,
+              'farm_id': (row['farm_id'] as String?) ?? '',
+            })
+        .toList();
   }
 
   /// جلب العدد الحالي للقطيع (من آخر حالة معروفة محلياً)
@@ -174,14 +291,26 @@ class MortalityDao {
   Future<void> delete(String id) async {
     final db = await LocalDatabase.database;
     final existing = await db.query(_table,
-        columns: ['version'], where: 'id = ?', whereArgs: [id], limit: 1);
+        columns: ['version', 'farm_id'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1);
     final ver =
         existing.isNotEmpty ? (existing.first['version'] as int?) ?? 1 : 1;
+    // farm_id يُقرأ من الصفّ نفسه قبل حذفه. كان الحذف يُدخل العملية في الطابور
+    // بلا farmId، فيسقط `queueChange` إلى `getActiveFarmId()` من جدول session.
+    // فإن بدّل العامل المدجنة قبل المزامنة وُسم الحذف بمدجنة الجلسة الجديدة،
+    // فيُرفض بـAUTHORIZATION_DENIED أو يُطبَّق على السجل الخطأ.
+    // مسار الإدراج في هذا الملف (:33–48) كان يُمرّر `farmId: record.farmId`
+    // صراحةً؛ الحذف لم يُلحَق به.
+    final farmId =
+        existing.isNotEmpty ? existing.first['farm_id'] as String? : null;
     await db.delete(_table, where: 'id = ?', whereArgs: [id]);
     await LocalDatabase.enqueueChange(
       tableName: _table,
       recordId: id,
       action: 'DELETE',
+      farmId: farmId,
       previousVersion: ver,
       payload: {'id': id},
     );
@@ -203,6 +332,13 @@ class MortalityDao {
         (e) => e.name == map['sync_status'],
         orElse: () => SyncStatus.pending,
       ),
+      // ═══ حالة المراجعة — قراءة فقط (تصل من الخادم عبر pull) ═══
+      reviewStatus: (map['review_status'] as String?) ?? 'pending',
+      reviewNote: map['review_note'] as String?,
+      reviewedAt: map['reviewed_at'] != null
+          ? DateTime.tryParse(map['reviewed_at'] as String)
+          : null,
+      reviewedBy: map['reviewed_by'] as String?,
       // ═══ C1 FIX: قراءة الإصدار من قاعدة البيانات ═══
       version: (map['version'] as int?) ?? 1,
     );

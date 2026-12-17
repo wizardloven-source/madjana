@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -69,11 +69,11 @@ class _DispatchScreenState extends ConsumerState<DispatchScreen> {
             await eggRepo.getAllRecords(farmId: _farmId);
         var stock = produced.fold<int>(0, (s, e) => s + e.totalEggs) -
             dispatches.fold<int>(0, (s, d) => s + d.totalEggs);
-        // تضمين رصيد القطعان القديمة (opening balances) كما في لوحة التحكم
-        final openingNet = (await ref
-                .read(openingBalanceRepositoryProvider)
-                .getForFarm(_farmId))
-            .fold<int>(0, (s, b) => s + b.eggsProduced - b.eggsDispatched);
+        // تضمين رصيد القطعان القديمة (opening balances) كما في لوحة التحكم.
+        // م4: صافي البيض من نقطة واحدة بدل صيغة موازية ثانية.
+        final openingNet = OpeningBalanceTotals.sum(
+          await ref.read(openingBalanceRepositoryProvider).getForFarm(_farmId),
+        ).netEggs;
         stock += openingNet;
         if (stock < 0) stock = 0;
         _currentStock = stock;

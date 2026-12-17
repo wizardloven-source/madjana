@@ -1,10 +1,20 @@
 import 'package:core/core.dart';
+import 'package:core/src/models/domain_failure.dart';
 
 /// حالة استخدام: حفظ استهلاك العلف
+///
+/// التحقق من:
+/// 1. التاريخ ≤ اليوم
+/// 2. الكمية > 0
+/// 3. عدم تطابق المزرعة-القطيع
 class SaveFeedConsumptionUseCase {
   final FeedRepository repository;
+  final FlockRepository flockRepository;
 
-  const SaveFeedConsumptionUseCase(this.repository);
+  const SaveFeedConsumptionUseCase({
+    required this.repository,
+    required this.flockRepository,
+  });
 
   Future<SaveFeedResult> call(FeedConsumptionModel record) async {
     if (record.date.isAfter(DateTime.now())) {
@@ -12,6 +22,23 @@ class SaveFeedConsumptionUseCase {
     }
     if (record.quantityKg <= 0) {
       return SaveFeedResult.failure('الكمية يجب أن تكون أكبر من صفر');
+    }
+
+    // التحقق من عدم تطابق المزرعة-القطيع
+    final flockId = record.flockId;
+    if (flockId != null) {
+      final isValidFlock = await flockRepository.validateFarmFlockOwnership(
+        farmId: record.farmId,
+        flockId: flockId,
+      );
+      if (!isValidFlock) {
+        return SaveFeedResult.failure(
+          FarmFlockMismatchFailure(
+            farmId: record.farmId,
+            flockId: flockId,
+          ).message,
+        );
+      }
     }
 
     try {

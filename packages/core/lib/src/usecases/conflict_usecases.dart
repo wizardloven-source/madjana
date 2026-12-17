@@ -42,11 +42,37 @@ class ResolveConflictUseCase {
     }
   }
 
+  /// يستخرج `farm_id` من إحدى الحمولتين، ويُفشل الحلّ صراحةً إن لم يجده.
+  ///
+  /// كان الاستخراج `as String? ?? ''`، أي أن حمولةً بلا `farm_id` تُنتج سجلاً
+  /// بمدجنة فارغة يُرسَل إلى الخادم. الدالة الخادمية تُرشّح بالمدجنة، فلا
+  /// تُطبَّق العملية — ومع ذلك يظهر للمستخدم «تم حل التعارض بنجاح». هذا هو
+  /// أسوأ شكل للفشل: تصريح بالنجاح مع صفر أثر. الاستثناء هنا يجعل الشاشة
+  /// تعرض السبب الحقيقي بدل نجاح كاذب.
+  String _requireFarmId(ConflictModel conflict, Map<String, dynamic> payload,
+      String sourceLabel) {
+    final fromPayload = (payload['farm_id'] ?? '').toString().trim();
+    if (fromPayload.isNotEmpty) return fromPayload;
+
+    // الحمولة الثانية قد تحمل المزرعة حتى لو كانت الأولى بلا farm_id (مثلاً
+    // server_data يحمل صفّاً كاملاً بينما client_data حمولة جزئية).
+    final other = identical(payload, conflict.clientData)
+        ? conflict.serverData
+        : conflict.clientData;
+    final fromOther = (other?['farm_id'] ?? '').toString().trim();
+    if (fromOther.isNotEmpty) return fromOther;
+
+    throw StateError(
+      'بيانات $sourceLabel للتعارض ${conflict.tableName}/${conflict.recordId} '
+      'لا تحمل farm_id — لا يمكن إعادة الإرسال إلى مدجنة غير معروفة',
+    );
+  }
+
   Future<void> _retrySync(ConflictModel conflict) async {
     // إعادة إنشاء سجل مزامنة جديد
     await _syncRepo.queueChange(
       SyncChangeModel(
-        farmId: conflict.clientData['farm_id'] as String? ?? '',
+        farmId: _requireFarmId(conflict, conflict.clientData, 'الجهاز'),
         tableName: conflict.tableName,
         recordId: conflict.recordId,
         operation: SyncOperation.update, // نعتبرها تحديث
@@ -67,7 +93,7 @@ class ResolveConflictUseCase {
     // إعادة إرسال بيانات السيرفر كـ upsert محلي
     await _syncRepo.queueChange(
       SyncChangeModel(
-        farmId: conflict.serverData!['farm_id'] as String? ?? '',
+        farmId: _requireFarmId(conflict, conflict.serverData!, 'السيرفر'),
         tableName: conflict.tableName,
         recordId: conflict.recordId,
         operation: SyncOperation.update,

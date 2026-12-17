@@ -55,7 +55,11 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
         await _localDao.update(localId, ExpenseModel.fromJson(saved).copyWith(syncStatus: SyncStatus.synced));
       } catch (e) {
         debugPrint('madjana: expense remote insert offline: $e');
-        // Offline: saved locally with pending status
+        // Offline: saved locally with pending status — نُبلِّغ الواجهة صراحةً
+        // بدل ترك المستخدم يظنّ أن الرفع تمّ.
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('حفظ المصروف', e),
+        );
       }
     } else {
       await _localDao.update(expense.id!, expense.copyWith(syncStatus: SyncStatus.pending));
@@ -65,6 +69,9 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
       } catch (e) {
         debugPrint('madjana: expense remote update offline: $e');
         // Offline: saved locally with pending status
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('تعديل المصروف', e),
+        );
       }
     }
   }
@@ -77,6 +84,9 @@ class ExpenseRepositoryImpl implements ExpenseRepository {
     } catch (e) {
       debugPrint('madjana: expense remote delete offline: $e');
       // Offline: deleted locally, will sync later
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف المصروف من الخادم', e),
+      );
     }
   }
 

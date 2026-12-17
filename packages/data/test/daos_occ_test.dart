@@ -136,6 +136,138 @@ void main() {
       expect(pending.map((r) => r.id), [id2]);
       expect(await dao.countPending(), 1);
     });
+
+    test('إعادة الحفظ لنفس (مدجنة+تاريخ+عنبر) تستبدل ولا تضاعف', () async {
+      // الشاشة تحفظ دائماً بـ`id == null`، فكل حفظ يمرّ من فرع «السجل موجود».
+      // كان ذلك الفرع يجمع الكميات على القديمة: تصحيح 12 => 2 كان ينتج 24.
+      final dao = EggProductionDao();
+      final base = DateTime(2026, 8, 20);
+
+      EggProductionModel rec({required int cartons, int trays = 0, int loose = 0}) =>
+          EggProductionModel(
+            farmId: 'farm-1',
+            flockId: 'flock-1',
+            date: base,
+            cartons: cartons,
+            trays: trays,
+            looseEggs: loose,
+            brokenEggs: 1,
+            dirtyEggs: 2,
+            trayWeightKg: 24.5,
+            sectionNo: 2,
+            workerId: 'worker-1',
+          );
+
+      final firstId = await dao.insert(rec(cartons: 12));
+      // الحفظ الثاني بقيم أصغر (تصحيح الرقم) — نفس الخانة.
+      final secondId = await dao.insert(rec(cartons: 2, trays: 3, loose: 5));
+
+      // سجل واحد فقط: لا صفوف مكررة لنفس الخانة.
+      final db = await LocalDatabase.database;
+      final rows = await db.query(
+        'egg_production',
+        where: 'flock_id = ? AND date = ? AND section_no = ?',
+        whereArgs: ['flock-1', '2026-08-20', 2],
+      );
+      expect(rows, hasLength(1));
+      expect(secondId, firstId, reason: 'يجب أن يعيد تحرير السجل القائم');
+
+      final row = rows.first;
+      // استبدال لا جمع: 2 كرتونة تبقى 2، لا 14.
+      expect(row['cartons'], 2);
+      expect(row['trays'], 3);
+      expect(row['loose_eggs'], 5);
+      expect(row['total_eggs'], 2 * 360 + 3 * 30 + 5);
+      expect(row['broken_eggs'], 1, reason: 'قيم جديدة لا مجاميع');
+      expect(row['dirty_eggs'], 2);
+
+      // الإصدار يتقدم مرة واحدة لكل حفظ (تحرير، لا إنشاء).
+      expect(row['version'], 2);
+
+      // قائمة الانتظار: INSERT ثم UPDATE للسجل نفسه.
+      final queued = await pendingFor(firstId);
+      expect(queued, hasLength(2));
+      expect(queued.first['action'], 'INSERT');
+      expect(queued.last['action'], 'UPDATE');
+      final updatePayload = payloadOf(queued.last);
+      expect(updatePayload['previous_version'], 1);
+      expect(updatePayload['cartons'], 2);
+      expect(updatePayload['trays'], 3);
+      expect(updatePayload['loose_eggs'], 5);
+    });
+
+    test('الحفظ المتكرر بنفس القيم لا يراكم الكميات', () async {
+      final dao = EggProductionDao();
+      final base = DateTime(2026, 8, 21);
+
+      for (var i = 0; i < 3; i++) {
+        await dao.insert(EggProductionModel(
+          farmId: 'farm-1',
+          flockId: 'flock-1',
+          date: base,
+          cartons: 2,
+          trays: 0,
+          looseEggs: 0,
+          workerId: 'worker-1',
+        ));
+      }
+
+      final db = await LocalDatabase.database;
+      final rows = await db.query(
+        'egg_production',
+        where: 'flock_id = ? AND date = ?',
+        whereArgs: ['flock-1', '2026-08-21'],
+      );
+      expect(rows, hasLength(1));
+      // 2 وليس 6.
+      expect(rows.first['cartons'], 2);
+      expect(rows.first['total_eggs'], 2 * 360);
+      expect(rows.first['version'], 3);
+    });
+
+    test('العنابر المختلفة لنفس اليوم تبقى سجلات مستقلة', () async {
+      final dao = EggProductionDao();
+      final base = DateTime(2026, 8, 22);
+
+      Future<String> save(int? section, int cartons) => dao.insert(
+            EggProductionModel(
+              farmId: 'farm-1',
+              flockId: 'flock-1',
+              date: base,
+              cartons: cartons,
+              trays: 0,
+              looseEggs: 0,
+              sectionNo: section,
+              workerId: 'worker-1',
+            ),
+          );
+
+      final s1 = await save(1, 2);
+      final s2 = await save(2, 5);
+      final s3 = await save(null, 7);
+
+      expect({s1, s2, s3}, hasLength(3), reason: 'العنبر جزء من المفتاح');
+
+      final db = await LocalDatabase.database;
+      final rows = await db.query(
+        'egg_production',
+        where: 'flock_id = ? AND date = ?',
+        whereArgs: ['flock-1', '2026-08-22'],
+      );
+      expect(rows, hasLength(3));
+      final cartons = rows.map((r) => r['cartons']).toList()..sort();
+      expect(cartons, [2, 5, 7]);
+
+      // إعادة حفظ العنبر 1 تصحّح صفّه وحده.
+      await save(1, 3);
+      final after = await db.query(
+        'egg_production',
+        where: 'flock_id = ? AND date = ? AND section_no = ?',
+        whereArgs: ['flock-1', '2026-08-22', 1],
+      );
+      expect(after, hasLength(1));
+      expect(after.first['cartons'], 3);
+    });
   });
 
   group('PaymentDao - OCC (تحديث وحذف)', () {

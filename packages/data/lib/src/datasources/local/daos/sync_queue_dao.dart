@@ -121,4 +121,88 @@ class SyncQueueDao {
       whereArgs: ['synced', cutoff],
     );
   }
+
+  /// علامة إدخالات الطابور كصراع (من حالة 'pending' إلى 'conflict')
+  ///
+  /// يحافظ على الحمولة المحلية لتجنب فقدان البيانات: لا يُعاد كتابة `payload`
+  /// هنا إطلاقًا، لأن استبداله بحمولة الخادم يعني فقدان تعديل المستخدم غير المرفوع.
+  Future<void> markAsConflict(
+    String entryId,
+    String errorMessage,
+    Map<String, dynamic>? serverPayload,
+  ) async {
+    final db = await LocalDatabase.database;
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      _table,
+      {
+        'status': 'conflict',
+        'last_error': errorMessage,
+        'updated_at': now,
+      },
+      where: 'id = ? AND status = ?',
+      whereArgs: [entryId, 'pending'],
+    );
+  }
+
+  /// تزيد عدد المحاولات وتعيد الحالة إلى 'failed' بعد عدد المحاولات المسموح به.
+  Future<void> incrementAndMaybeFail(String operationId, {int maxAttempts = 5}) async {
+    final db = await LocalDatabase.database;
+    final current = await db.query(
+      _table,
+      columns: ['attempts', 'status'],
+      where: 'id = ?',
+      whereArgs: [operationId],
+    );
+    if (current.isEmpty) return;
+    final attempts = (current.first['attempts'] as int?) ?? 0;
+    if (attempts >= maxAttempts) {
+      await updateStatus(operationId, 'failed');
+    } else {
+      await incrementAttempts(operationId);
+    }
+  }
+
+  /// استعلام إدخالات الطابور ذات الحالة 'pending' بترتيب الإدخال.
+  Future<List<Map<String, dynamic>>> getPendingOperations(int limit) async {
+    final db = await LocalDatabase.database;
+    return db.query(
+      _table,
+      where: 'status = ? AND attempts < 5',
+      whereArgs: ['pending'],
+      limit: limit,
+      orderBy: 'created_at ASC',
+    );
+  }
+
+  /// استعلام إدخالات الطابور ذات الحالة 'conflict' للمعالجة اليدوية.
+  Future<List<Map<String, dynamic>>> getConflictOperations({int limit = 100}) async {
+    final db = await LocalDatabase.database;
+    return db.query(
+      _table,
+      where: 'status = ?',
+      whereArgs: ['conflict'],
+      limit: limit,
+      orderBy: 'created_at DESC',
+    );
+  }
+
+  /// يُعيد إدخالًا محصورًا في حالة الصراع إلى الطابور كمعلّق بعد حل الصراع يدويًا.
+  Future<void> resolveConflictAndRequeue(String entryId) async {
+    final db = await LocalDatabase.database;
+    final now = DateTime.now().toIso8601String();
+    await db.update(
+      _table,
+      {
+        'status': 'pending',
+        'attempts': 0,
+        'last_error': null,
+        'last_error_code': null,
+        'next_retry_at': null,
+        'updated_at': now,
+      },
+      where: 'id = ? AND status = ?',
+      whereArgs: [entryId, 'conflict'],
+    );
+  }
 }

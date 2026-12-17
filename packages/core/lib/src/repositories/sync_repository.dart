@@ -17,8 +17,22 @@ abstract class SyncRepository {
   /// تحديث حالة السجل كـ "فشل" مع رسالة الخطأ
   Future<void> markAsFailed(String id, String errorMessage);
 
-  /// تحديث حالة السجل كـ "صراع" (يحتاج مراجعة يدوية)
-  Future<void> markAsConflict(String id);
+  /// تحديث حالة السجل كـ "صراع" (يحتاج مراجعة يدوية).
+  ///
+  /// الوسائط الاختيارية الإضافية ليست تجميلاً: صراع الإصدار الذي يصل من دالة
+  /// النشر يجب أن يُسجَّل في جدول `conflicts` أيضاً، لا في `sync_queue` فقط.
+  /// بلا [tableName] و[recordId] لا يمكن بناء صفّ صراع صالح، وتبقى الشاشة
+  /// (سطح المكتب) فارغة رغم وجود صراع حقيقي — أي أن المستخدم لا يرى شيئاً
+  /// ولا يملك أي وسيلة لحلّه. الحمولتان تُحفظان لتُمكِّن المستخدم من الاختيار
+  /// بين «بيانات الجهاز» و«بيانات السيرفر».
+  Future<void> markAsConflict(
+    String id, {
+    String? tableName,
+    String? recordId,
+    Map<String, dynamic>? clientPayload,
+    Map<String, dynamic>? serverPayload,
+    String? message,
+  });
 
   /// حذف السجلات القديمة المُزامَنة لتوفير المساحة
   Future<void> cleanupOldSyncedRecords({int daysToKeep = 30});

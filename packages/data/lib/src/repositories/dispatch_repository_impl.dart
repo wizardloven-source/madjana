@@ -79,6 +79,9 @@ class DispatchRepositoryImpl implements DispatchRepository {
     } catch (e) {
       debugPrint('madjana: updateCustomer remote offline: $e');
       // يبقى محلياً وينتظر المزامنة القادمة
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('تعديل بيانات العميل', e),
+      );
     }
   }
 
@@ -90,6 +93,9 @@ class DispatchRepositoryImpl implements DispatchRepository {
     } catch (e) {
       debugPrint('madjana: deleteCustomer remote offline: $e');
       // يبقى محذوفاً محلياً على الأقل
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف العميل من الخادم', e),
+      );
     }
   }
 

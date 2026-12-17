@@ -18,11 +18,15 @@ class ProfitDistributionPreview {
   /// حصة الشريك من الربح + راتبه إن وُجد (بالدولار).
   final double amount;
 
+  /// عملة هذا السطر (M29v2: currency بيانات وصفية لا وحدة تحويل). دائمًا موجود.
+  final String currencyCode;
+
   const ProfitDistributionPreview({
     required this.partnerId,
     required this.shareType,
     required this.shareValue,
     required this.amount,
+    required this.currencyCode,
   });
 
   factory ProfitDistributionPreview.fromJson(Map<String, dynamic> json) {
@@ -31,7 +35,17 @@ class ProfitDistributionPreview {
       shareType: ShareModel.fromName(json['share_type']?.toString()),
       shareValue: _toDouble(json['share_value']),
       amount: _toDouble(json['amount']) ?? 0,
+      currencyCode: (json['currency'] ?? 'USD').toString(),
     );
+  }
+}
+
+class CurrencyCode {
+  static const String USD = 'USD';
+  static const String SYP = 'SYP';
+
+  static bool isValid(String code) {
+    return [USD, SYP].contains(code);
   }
 }
 

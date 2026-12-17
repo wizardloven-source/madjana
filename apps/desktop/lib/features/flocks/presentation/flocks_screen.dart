@@ -56,8 +56,11 @@ class _FlockData {
     dailyMortality: mortalityCount,
   );
 
-  double get mortalityRate =>
-      effectiveInitial == 0 ? 0 : (effectiveMortality / effectiveInitial * 100);
+  /// م4: معدل النفوق التراكمي من المعادلة المركزية [FarmAnalytics].
+  double get mortalityRate => FarmAnalytics.cumulativeMortalityRate(
+        totalDeaths: effectiveMortality,
+        initialBirds: effectiveInitial,
+      );
 
   double get eggProductionRate {
     if (effectiveCurrent <= 0 || totalEggs <= 0 || flock.ageInDays <= 0) {
@@ -65,15 +68,22 @@ class _FlockData {
     }
     // المعدل = بيض إجمالي ÷ (متوسط الطيور خلال العمر × الأيام) — المتوسط
     // أقرب لمجموع الطيور الحاضن كل يوم من العدد الحالي المتناقص.
-    final avgBirds = (effectiveInitial + effectiveCurrent) / 2;
-    if (avgBirds <= 0) return 0;
-    return totalEggs / (avgBirds * flock.ageInDays) * 100;
+    final avgBirds = FarmAnalytics.averageBirdCount(
+      initialBirds: effectiveInitial,
+      currentBirds: effectiveCurrent,
+    );
+    return FarmAnalytics.avgProductionRateFromBirdAverage(
+      totalEggs: totalEggs,
+      avgBirdCount: avgBirds,
+      days: flock.ageInDays,
+    );
   }
 
   double get feedConversionRatio {
     if (totalEggs <= 0) return 0;
     return feedKg / totalEggs;
   }
+
 
   double get profitLoss =>
       (totalDue + (opening?.totalRevenues ?? 0)) -

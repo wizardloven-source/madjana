@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,8 +10,10 @@ import '../../../shared/widgets/custom_numpad.dart';
 import '../../../shared/widgets/date_picker_field.dart';
 import '../../../shared/widgets/farm_selector.dart';
 import '../../../shared/widgets/modern_ui.dart';
+import '../../../shared/widgets/record_review_badge.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
+import '../../sync/providers/sync_provider.dart';
 import '../providers/mortality_provider.dart';
 
 /// شاشة إدخال النفوق
@@ -40,6 +44,9 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
   // سجلات اليوم
   List<MortalityModel> _todayRecords = [];
 
+  /// عدد الصور التي فشل رفعها وتنتظر إعادة المحاولة (PHASE 3).
+  int _pendingImageCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -54,7 +61,28 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
     final records = await ref
         .read(mortalityProvider.notifier)
         .getRecords(farmId: farmId, fromDate: todayStart, toDate: now);
-    if (mounted) setState(() => _todayRecords = records);
+    final pending =
+        await ref.read(mortalityProvider.notifier).pendingImageCount();
+    if (mounted) {
+      setState(() {
+        _todayRecords = records;
+        _pendingImageCount = pending;
+      });
+    }
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// إعادة محاولة رفع الصور المعلّقة يدوياً.
+  Future<void> _retryPendingImages() async {
+    final recovered =
+        await ref.read(mortalityProvider.notifier).retryPendingImages();
+    if (!mounted) return;
+    if (recovered > 0) {
+      _showSuccess('تم رفع $recovered صورة بنجاح');
+    } else {
+      _showError('تعذّر رفع الصور — تحقق من الاتصال');
+    }
+    await _loadTodayRecords();
   }
 
   @override
@@ -131,7 +159,6 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
           ? _otherController.text
           : null,
       notes: _notesController.text.isEmpty ? null : _notesController.text,
-      imageUrl: _imageFile?.path,
       workerId: user.uid,
       sectionNo: _selectedSection,
     );
@@ -141,6 +168,17 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
         .save(record, imageFile: _imageFile);
 
     if (result.success) {
+      // ═══ PHASE 3 ═══
+      // فشل رفع الصورة لم يعد يمرّ صامتاً: السجل محفوظ لكن بلا صورة على
+      // الخادم. نُبلّغ العامل صراحةً ونعرض عليه إعادة المحاولة، بدل «تم
+      // الحفظ بنجاح» وحدها التي كانت تُوهمه أن الصورة وصلت.
+      if (result.imageUploadFailed) {
+        _clearFields();
+        _loadTodayRecords();
+        unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
+        await _showImageUploadFailed();
+        return;
+      }
       // تحذير النفوق المرتفع
       if (result.highMortalityWarning) {
         _showHighMortalityWarning(result.mortalityPercentage);
@@ -149,8 +187,50 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
       }
       _clearFields();
       _loadTodayRecords();
+      // رفع فوري بعد الحفظ — بدونه يبقى السجل «في الانتظار» حتى 30 ثانية.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } else {
       _showError(result.error ?? 'فشل الحفظ');
+    }
+  }
+
+  /// ═══ PHASE 3 ═══
+  /// السجل محفوظ، لكن الصورة لم تُرفع. نخبر العامل ونعرض إعادة المحاولة
+  /// الآن أو لاحقاً (المسار المحلي محفوظ، فالصورة لن تُفقد).
+  Future<void> _showImageUploadFailed() async {
+    if (!mounted) return;
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.cloud_off_outlined),
+        title: const Text('حُفظ السجل بدون صورة'),
+        content: const Text(
+          'تم حفظ عدد النفوق، لكن تعذّر رفع الصورة إلى الخادم.\n\n'
+          'الصورة محفوظة على هذا الجهاز ويمكن إعادة المحاولة الآن أو عند '
+          'عود الاتصال من زر «إعادة محاولة رفع الصور».',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لاحقاً'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('إعادة المحاولة'),
+          ),
+        ],
+      ),
+    );
+    if (retry == true) {
+      final recovered =
+          await ref.read(mortalityProvider.notifier).retryPendingImages();
+      if (!mounted) return;
+      if (recovered > 0) {
+        _showSuccess('تم رفع $recovered صورة بنجاح');
+      } else {
+        _showError('تعذّر رفع الصورة — تحقق من الاتصال');
+      }
+      _loadTodayRecords();
     }
   }
 
@@ -355,6 +435,18 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
               color: const Color(AppConstants.colorDanger),
             ),
 
+            // ═══ PHASE 3 ═══
+            // صور فشل رفعها سابقاً: مسارها محفوظ محلياً، وهذا الزر يُعيد
+            // المحاولة بدل ترك الصورة مقيّدة بالجهاز الذي التُقطت عليه.
+            if (_pendingImageCount > 0) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _retryPendingImages,
+                icon: const Icon(Icons.refresh),
+                label: Text('إعادة محاولة رفع الصور ($_pendingImageCount)'),
+              ),
+            ],
+
             // سجلات اليوم
             if (_todayRecords.isNotEmpty) ...[
               const SizedBox(height: 24),
@@ -415,6 +507,12 @@ class _MortalityScreenState extends ConsumerState<MortalityScreen> {
                             Text('${Formatters.formatNumber(record.count)} طائر', style: const TextStyle(fontWeight: FontWeight.bold)),
                             Text('سبب: ${record.reason.label}${record.reasonOther != null ? ' (${record.reasonOther})' : ''}',
                                 style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                            const SizedBox(height: 6),
+                            // حالة المراجعة من الخادم (قراءة فقط)
+                            RecordReviewBadge(
+                              status: record.reviewStatus,
+                              note: record.reviewNote,
+                            ),
                           ],
                         ),
                       ),

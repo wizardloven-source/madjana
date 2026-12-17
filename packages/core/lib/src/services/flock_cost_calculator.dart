@@ -81,6 +81,32 @@ class FlockCostCalculator {
   /// [`round4`] يتطابق مع دقة الأعمدة المالية `NUMERIC(19,4)`/`NUMERIC(12,4)`.
   static double _round4(double v) => (v * 10000).round() / 10000;
 
+  /// تكلفة الأدوية وحدها مع عدّاد غير المسعّرة.
+  ///
+  /// مستخرجة كدالة مستقلة لأن تقارير المزرعة (لا القطيع) تحتاج تكلفة
+  /// الأدوية **دون** ترشيح `flock_id`، وتكرار منطق أولوية §4 هناك كان
+  /// سيُنتج رقماً ثانياً قد يختلف عن تكلفة القطيع.
+  static MedicationCost medicationCostOf({
+    required Iterable<MedicationModel> medications,
+    Map<String, double> inventoryUnitPrices = const {},
+  }) {
+    var cost = 0.0;
+    var unpriced = 0;
+    for (final m in medications) {
+      var unit = m.cost;
+      if (m.inventoryItemId != null) {
+        final price = inventoryUnitPrices[m.inventoryItemId];
+        if (price != null) unit = price;
+      }
+      if (unit == null) {
+        unpriced++;
+        continue;
+      }
+      cost += unit < 0 ? 0 : unit;
+    }
+    return MedicationCost(cost: _round4(cost), unpricedCount: unpriced);
+  }
+
   /// [inventoryUnitPrices]: خرائط عنصر مخزون → سعر وحدة من حركة المخزون.
   /// تُستخدم فقط لدواء مرتبط بـ `inventoryItemId` (قاعدة §4).
   static FlockCost calculate({
@@ -112,21 +138,10 @@ class FlockCostCalculator {
     }
 
     // ── 3) الأدوية: أولوية §4 — السعر من المخزون ثم `cost` ثم 0 + تنبيه ──
-    var medicationCost = 0.0;
-    var unpricedMedications = 0;
-    for (final m in medications) {
-      if (m.flockId != flockId) continue;
-      var cost = m.cost;
-      if (m.inventoryItemId != null) {
-        final price = inventoryUnitPrices[m.inventoryItemId];
-        if (price != null) cost = price;
-      }
-      if (cost == null) {
-        unpricedMedications++;
-        continue;
-      }
-      medicationCost += cost < 0 ? 0 : cost;
-    }
+    final meds = medicationCostOf(
+      medications: medications.where((m) => m.flockId == flockId),
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
 
     // ── 4) تسويات المخزون: delta_qty × unit_price (موقّعة) ───────────────
     var stockAdjustmentCost = 0.0;
@@ -142,7 +157,7 @@ class FlockCostCalculator {
     }
 
     final feedR = _round4(feedCost);
-    final medR = _round4(medicationCost);
+    final medR = meds.cost;
     final expR = _round4(expensesCost);
     final adjR = _round4(stockAdjustmentCost);
     final raw = feedR + medR + expR + adjR;
@@ -153,9 +168,84 @@ class FlockCostCalculator {
       expensesCost: expR,
       stockAdjustmentCost: adjR,
       unpricedShipments: unpricedShipments,
-      unpricedMedications: unpricedMedications,
+      unpricedMedications: meds.unpricedCount,
       unpricedAdjustments: unpricedAdjustments,
       totalCost: raw < 0 ? 0.0 : _round4(raw),
     );
   }
+
+  /// تكلفة **المزرعة كاملة** — بلا ترشيح `flock_id`.
+  ///
+  /// تختلف عن [calculate] في نقطتين مقصودتين:
+  ///   * كل شحنات العلف وكل الأدوية تدخل، أياً كان القطيع.
+  ///   * المصروفات على مستوى المزرعة (`flock_id == null` كالرواتب) تدخل
+  ///     أيضاً، لأن السؤال هنا «تكلفة المزرعة لكل بيضة»، لا «تكلفة قطيع».
+  /// استبعادها (كما في [calculate]) كان يجعل تكلفة البيضة على مستوى المزرعة
+  /// أقل من حقيقتها.
+  static FlockCost calculateFarm({
+    required Iterable<FeedReceivedModel> feedReceived,
+    required Iterable<ExpenseModel> expenses,
+    required Iterable<MedicationModel> medications,
+    required Iterable<StockAdjustment> stockAdjustments,
+    Map<String, double> inventoryUnitPrices = const {},
+  }) {
+    var feedCost = 0.0;
+    var unpricedShipments = 0;
+    for (final s in feedReceived) {
+      final price = s.pricePerKg;
+      if (price == null) {
+        unpricedShipments++;
+        continue;
+      }
+      feedCost += s.quantityKg * price;
+    }
+
+    var expensesCost = 0.0;
+    for (final e in expenses) {
+      expensesCost += e.amount < 0 ? 0 : e.amount;
+    }
+
+    final meds = medicationCostOf(
+      medications: medications,
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
+
+    var stockAdjustmentCost = 0.0;
+    var unpricedAdjustments = 0;
+    for (final a in stockAdjustments) {
+      final price = a.unitPrice;
+      if (price == null) {
+        unpricedAdjustments++;
+        continue;
+      }
+      stockAdjustmentCost += a.deltaQty * price;
+    }
+
+    final feedR = _round4(feedCost);
+    final expR = _round4(expensesCost);
+    final adjR = _round4(stockAdjustmentCost);
+    final raw = feedR + meds.cost + expR + adjR;
+
+    return FlockCost(
+      feedCost: feedR,
+      medicationCost: meds.cost,
+      expensesCost: expR,
+      stockAdjustmentCost: adjR,
+      unpricedShipments: unpricedShipments,
+      unpricedMedications: meds.unpricedCount,
+      unpricedAdjustments: unpricedAdjustments,
+      totalCost: raw < 0 ? 0.0 : _round4(raw),
+    );
+  }
+}
+
+/// تكلفة أدوية محسوبة بسعر الوحدة الحقيقي.
+class MedicationCost {
+  /// مجموع تكاليف الأدوية المسعّرة (مقرّب 4 منازل).
+  final double cost;
+
+  /// عدد الأدوية بلا سعر (لا `cost` ولا سعر مخزون) — لم تدخل [cost].
+  final int unpricedCount;
+
+  const MedicationCost({required this.cost, required this.unpricedCount});
 }

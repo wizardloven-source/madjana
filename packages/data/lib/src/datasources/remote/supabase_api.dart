@@ -41,6 +41,10 @@ abstract interface class RemoteRead {
   RemoteRead gte(String column, dynamic value);
   RemoteRead lte(String column, dynamic value);
   RemoteRead inFilter(String column, List<dynamic> values);
+
+  /// فلتر منطقي مركّب بصيغة Supabase (مثال: `farm_id.eq.X,is_global.eq.true`).
+  RemoteRead or(String filters);
+
   RemoteRead order(String column, {bool ascending = true});
   RemoteRead limit(int count);
   Future<List<Map<String, dynamic>>> get();
@@ -181,6 +185,12 @@ class _ReadAdapter implements RemoteRead {
   @override
   RemoteRead inFilter(String column, List<dynamic> values) {
     _builder = _builder.inFilter(column, values);
+    return this;
+  }
+
+  @override
+  RemoteRead or(String filters) {
+    _builder = _builder.or(filters);
     return this;
   }
 

@@ -118,11 +118,19 @@ final eggProductionRepositoryProvider = Provider<EggProductionRepository>(
   ),
 );
 
-final mortalityRepositoryProvider = Provider<MortalityRepository>(
+/// ═══ PHASE 3 ═══
+/// التنفيذ الملموس منفصل عن الواجهة المجرّدة، لأن إصلاح صورة النافق يحتاج
+/// `saveLocalWithId` و`attachImageUrl` وهما دالتان على التنفيذ لا على
+/// `MortalityRepository` (تلك الواجهة مثبّتة في اختبارات جاهزة).
+final mortalityRepositoryImplProvider = Provider<MortalityRepositoryImpl>(
   (ref) => MortalityRepositoryImpl(
     localDao: ref.watch(mortalityDaoProvider),
     remoteDatasource: ref.watch(supabaseMortalityDatasourceProvider),
   ),
+);
+
+final mortalityRepositoryProvider = Provider<MortalityRepository>(
+  (ref) => ref.watch(mortalityRepositoryImplProvider),
 );
 
 final feedRepositoryProvider = Provider<FeedRepository>(

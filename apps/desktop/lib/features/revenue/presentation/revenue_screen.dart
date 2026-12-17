@@ -578,6 +578,9 @@ class _RevenueScreenState extends ConsumerState<RevenueScreen> {
       if (category == RevenueCategory.equipment &&
           selectedInventoryItemId != null &&
           quantity != null) {
+        // FIX-3: صار `adjustStock` يرمي عند رفض الخادم (كمية غير كافية،
+        // صلاحية) بعد التراجع عن الكتابة المحلية. الابتلاع هنا كان يعني:
+        // الإيراد يُسجَّل، والمخزون لا ينقص، بلا أي كلمة للمستخدم.
         try {
           await ref
               .read(inventoryRepositoryProvider)
@@ -587,7 +590,19 @@ class _RevenueScreenState extends ConsumerState<RevenueScreen> {
                 quantity: quantity,
                 note: 'بيع عبر الإيرادات',
               );
-        } catch (e) { debugPrint('madjana: stock adjust skipped: $e'); }
+        } catch (e) {
+          debugPrint('madjana: stock adjust skipped: $e');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'حُفظ الإيراد، لكن لم يُخصم من المخزون: '
+                  '${e.toString().replaceFirst(RegExp(r'^(Bad state|Exception):\s*'), '')}',
+                ),
+              ),
+            );
+          }
+        }
       }
 
       _load();

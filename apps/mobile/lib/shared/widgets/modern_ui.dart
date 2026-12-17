@@ -200,3 +200,91 @@ class _PrimaryActionButtonState extends State<PrimaryActionButton> {
     );
   }
 }
+
+/// ═══ PHASE 3 ═══
+/// شارة «بانتظار المزامنة» موحّدة لشريط التطبيق.
+///
+/// كانت مؤشّر الانتظار موجوداً في الشاشة الرئيسية وحدها، فالعامل الذي يدخل
+/// مباشرة إلى شاشة إدخال (اختصار أو إشعار) لا يرى أن سجلاته لم تصل الخادم
+/// بعد. هذا الودجت يعرض العدد المعلّق في أي شاشة، ويختفي تماماً عند الصفر
+/// كي لا يزدحم الشريط.
+///
+/// لا يقرأ Riverpod بنفسه: يستقبل القيم من الشاشة كي يبقى قابلاً للاستخدام
+/// في أي سياق (اختبار/سطح مكتب/شاشة بلا مزوّد).
+class PendingSyncBadge extends StatelessWidget {
+  final int pendingCount;
+  final bool isSyncing;
+  final VoidCallback? onTap;
+  final String tooltip;
+
+  const PendingSyncBadge({
+    super.key,
+    required this.pendingCount,
+    this.isSyncing = false,
+    this.onTap,
+    this.tooltip = 'سجلات بانتظار المزامنة',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (pendingCount <= 0 && !isSyncing) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    final color =
+        isSyncing ? AppColors.info : AppColors.warning;
+    final label = isSyncing
+        ? 'جارٍ الإرسال'
+        : (pendingCount == 1
+            ? 'سجل بانتظار المزامنة'
+            : '$pendingCount سجلات بانتظار المزامنة');
+
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: AppRadius.radiusFull,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xxs + 2,
+            ),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: AppRadius.radiusFull,
+              border: Border.all(color: color.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isSyncing)
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(color),
+                    ),
+                  )
+                else
+                  Icon(Icons.cloud_upload_outlined, size: 14, color: color),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: AppTypography.caption,
+                    fontWeight: FontWeight.w600,
+                    color: theme.brightness == Brightness.dark
+                        ? AppColors.textPrimary
+                        : color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

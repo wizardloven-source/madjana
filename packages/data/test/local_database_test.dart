@@ -44,7 +44,7 @@ void main() {
       const versionedTables = {
         'egg_production', 'mortality', 'feed_consumption', 'feed_received',
         'egg_dispatch', 'medications', 'customers', 'flocks', 'expenses',
-        'payments', 'inventory_items',
+        'payments', 'inventory_items', 'dispatch_requests',
       };
       for (final t in versionedTables) {
         final cols = await db.rawQuery('PRAGMA table_info($t)');

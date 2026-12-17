@@ -159,6 +159,7 @@ class HomeScreen extends ConsumerWidget {
                   _SyncStatusBanner(
                     pendingCount: pendingCount,
                     failedCount: syncState.failedCount,
+                    conflictCount: syncState.conflictCount,
                     lastSyncAt: syncState.lastSyncAt,
                     isDark: isDark,
                   ),
@@ -201,6 +202,16 @@ class HomeScreen extends ConsumerWidget {
                 childAspectRatio: 1.4,
               ),
               delegate: SliverChildListDelegate([
+                // ═══ PHASE 3: «يوميّاتي» أول البطاقات ═══
+                // كل ما سجّله العامل اليوم في شاشة واحدة، مع حالة المزامنة
+                // والمراجعة. تُوضع أولاً لأنها جواب سؤال «هل انتهى يومي؟»
+                // الذي يفتح التطبيق من أجله.
+                _MenuCard(
+                  icon: Icons.today_rounded,
+                  label: 'يوميّاتي',
+                  color: AppStatusColors.info(context),
+                  onTap: () => Navigator.pushNamed(context, '/my-day'),
+                ),
                 _MenuCard(
                   icon: Icons.egg_rounded,
                   label: 'إدخال البيض',
@@ -414,12 +425,14 @@ class _AppBarIcon extends StatelessWidget {
 class _SyncStatusBanner extends StatelessWidget {
   final int pendingCount;
   final int failedCount;
+  final int conflictCount;
   final DateTime? lastSyncAt;
   final bool isDark;
 
   const _SyncStatusBanner({
     required this.pendingCount,
     required this.failedCount,
+    required this.conflictCount,
     required this.lastSyncAt,
     required this.isDark,
   });
@@ -428,6 +441,39 @@ class _SyncStatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final success = AppStatusColors.success(context);
+
+    // التعارض أولاً: هو الحالة الوحيدة التي لا تُحلّ بالانتظار ولا بإعادة
+    // المحاولة وحدها — تحتاج قراراً من المستخدم. لو بقي الشريط يقول «لديك
+    // سجل غير مزامن — سيُرفع تلقائياً» مع وجود صراع، لكان وعداً كاذباً يدفع
+    // المستخدم إلى عدم فعل أي شيء.
+    if (conflictCount > 0) {
+      final conflictColor = AppColors.warning;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: conflictColor.withValues(alpha: isDark ? 0.18 : 0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: conflictColor.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.sync_problem, size: 18, color: conflictColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'لديك $conflictCount سجل بتعارض إصدار — يحتاج قرارك من مركز '
+                'المزامنة',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: conflictColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (pendingCount > 0) {
       return Container(

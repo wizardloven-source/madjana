@@ -2,6 +2,7 @@ import 'package:core/core.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:uuid/uuid.dart';
 import '../datasources/local/daos/inventory_dao.dart';
+import '../datasources/remote/remote_error_classifier.dart';
 import '../datasources/remote/supabase_inventory_datasource.dart';
 
 /// تنفيذ مستودع المخزون - للمدير فقط
@@ -35,6 +36,25 @@ class InventoryRepositoryImpl implements InventoryRepository {
     }
   }
 
+  /// يُصنّف فشلاً بعيداً ويُبلّغ عنه بالنوع الصحيح.
+  ///
+  /// انقطاع ⇒ `offlineSaved`/`offlineOnly` (العملية باقية وتُزامَن لاحقاً).
+  /// رفض خادم ⇒ `OperationFailure.rejected` بالسبب العربي الحقيقي، لأن
+  /// إعادة المحاولة العمياء لن تنجح ويجب أن يعرف المستخدم ليصحّح.
+  void _reportRemoteFailure(String action, Object e, {required bool savedLocally}) {
+    if (RemoteErrorClassifier.isServerRejection(e)) {
+      FailureReporter.instance.report(
+        OperationFailure.rejected(action, RemoteErrorClassifier.reasonOf(e), e),
+      );
+      return;
+    }
+    FailureReporter.instance.report(
+      savedLocally
+          ? OperationFailure.offlineSaved(action, e)
+          : OperationFailure.offlineOnly(action, e),
+    );
+  }
+
   @override
   Future<void> saveItem(InventoryItemModel item) async {
     final localId = item.id ?? _uuid.v4();
@@ -53,8 +73,9 @@ class InventoryRepositoryImpl implements InventoryRepository {
         await _remoteDatasource.insertItem(normalized);
       }
     } catch (e) {
-      debugPrint('madjana: inventory remote save offline: $e');
-      // Offline: saved locally, will sync later
+      debugPrint('madjana: inventory remote save failed: $e');
+      // Offline: saved locally, will sync later. Rejection: surfaced as-is.
+      _reportRemoteFailure('حفظ صنف المخزون', e, savedLocally: true);
     }
   }
 
@@ -64,8 +85,9 @@ class InventoryRepositoryImpl implements InventoryRepository {
     try {
       await _remoteDatasource.deleteItem(id);
     } catch (e) {
-      debugPrint('madjana: inventory remote delete offline: $e');
-      // Offline: deleted locally
+      debugPrint('madjana: inventory remote delete failed: $e');
+      // Offline: deleted locally. Rejection: the server row still exists.
+      _reportRemoteFailure('حذف صنف المخزون من الخادم', e, savedLocally: false);
     }
   }
 
@@ -99,12 +121,28 @@ class InventoryRepositoryImpl implements InventoryRepository {
     final result =
         current.copyWith(quantity: newQuantity, notes: note ?? current.notes);
     await _localDao.saveItem(result);
+    await _localDao.insertTransaction(tx);
 
     try {
-      await _remoteDatasource.insertTransaction(tx, newQuantity: newQuantity);
+      await _remoteDatasource.insertTransaction(tx);
     } catch (e) {
-      debugPrint('madjana: inventory remote txn offline: $e');
-      // Offline: saved locally
+      debugPrint('madjana: inventory remote txn failed: $e');
+
+      if (RemoteErrorClassifier.isServerRejection(e)) {
+        // رفض الخادم: الرصيد لم يتغيّر عنده ولا الحركة سُجّلت. نتراجع عن
+        // الكتابة المحلية المتفائلة كي لا يعرض العميل رصيداً غير موجود،
+        // ثم نرمي الاستثناء كي تُظهره الشاشة (حوار المخزون يعرض `_error`).
+        await _localDao.restoreQuantity(itemId, current.quantity);
+        await _localDao.deleteTransaction(tx.id!);
+        throw StateError(
+          RemoteErrorClassifier.reasonOf(e) ?? 'رفض الخادم تسجيل حركة المخزون',
+        );
+      }
+
+      // انقطاع: الكمية والحركة محفوظتان محلياً وتُزامَنان لاحقاً.
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('تسجيل حركة المخزون', e),
+      );
     }
 
     return result;

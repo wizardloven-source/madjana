@@ -1,3 +1,4 @@
+import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -7,27 +8,30 @@ import '../../dispatch/providers/dispatch_provider.dart';
 /// شاشة إدارة الزبائن من الموبايل
 class CustomersScreen extends ConsumerStatefulWidget {
   const CustomersScreen({super.key});
+
   @override
   ConsumerState<CustomersScreen> createState() => _CustomersScreenState();
 }
 
 class _CustomersScreenState extends ConsumerState<CustomersScreen> {
+  String? _selectedFarmId;
+
   /// State predicate: تعيد farmId المستخدم الحالي من provider المحلّي،
   /// فتتجدد الشاشة تلقائياً عند تبديل المزرعة عبر setActiveFarm.
   String get _currentFarmId {
     final user = ref.watch(authProvider).currentUser;
-    // إذا كان مستخدم系统管理/admin، يرى كل المزارع ويعمل farmId فارغ (global)
-    if (user?.isSystemAdmin ?? false) return '';
-    // Otherwise use the selected farm or the user's default farm
+    // مدير النظام يرى كل المزارع ويعمل بـ farmId فارغ (global).
+    final isAdmin = user?.role == UserRole.system_admin;
+    if (isAdmin) return '';
+    
+    // إرجاع المزرعة المحددة أو المزرعة الافتراضية للمستخدم
     return _selectedFarmId ?? (user?.farmId ?? '');
   }
 
   @override
   void initState() {
     super.initState();
-    // للاستماع لتغييرات farmId عبر authProvider (setActiveFarm)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Riverpod ستعيد البناء تلقائياً عند تغيير state
       setState(() {});
     });
   }
@@ -65,7 +69,10 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                   leading: CircleAvatar(
                     child: Text(c.name.isNotEmpty ? c.name[0] : '?'),
                   ),
-                  title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  title: Text(
+                    c.name,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   subtitle: Text(c.phone),
                 ),
               );
@@ -85,6 +92,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       context: context,
       builder: (ctx) {
         var saving = false;
+        var isGlobal = false;
+
         return StatefulBuilder(
           builder: (ctx, setDialogState) => AlertDialog(
             title: const Text('إضافة زبون جديد'),
@@ -92,9 +101,16 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'الاسم')),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'الاسم'),
+                  ),
                   const SizedBox(height: 12),
-                  TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'رقم الهاتف')),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+                  ),
                   const SizedBox(height: 12),
                   // علم "مرئي لكل المزارع"
                   SwitchListTile(
@@ -106,7 +122,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     secondary: const Icon(Icons.public),
                   ),
                   const SizedBox(height: 8),
-                  TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'ملاحظات'), maxLines: 2),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(labelText: 'ملاحظات'),
+                    maxLines: 2,
+                  ),
                 ],
               ),
             ),
@@ -122,7 +142,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                         if (nameCtrl.text.isEmpty || phoneCtrl.text.isEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                                content: Text('أدخل الاسم ورقم الهاتف')),
+                              content: Text('أدخل الاسم ورقم الهاتف'),
+                            ),
                           );
                           return;
                         }
@@ -142,12 +163,14 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                           if (result != null && ctx.mounted) {
                             Navigator.pop(ctx);
                             ref.invalidate(
-                                customersProvider(_currentFarmId)));
+                              customersProvider(_currentFarmId),
+                            );
                           } else if (ctx.mounted) {
                             setDialogState(() => saving = false);
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                  content: Text('تعذّر إضافة الزبون')),
+                                content: Text('تعذّر إضافة الزبون'),
+                              ),
                             );
                           }
                         } catch (e) {
@@ -156,7 +179,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                             setDialogState(() => saving = false);
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                  content: Text('تعذّر إضافة الزبون')),
+                                content: Text('تعذّر إضافة الزبون'),
+                              ),
                             );
                           }
                         }

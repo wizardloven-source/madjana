@@ -12,6 +12,15 @@ class SyncState {
   final int pendingCount;
   final int syncedCount;
   final int failedCount;
+
+  /// عدد التعارضات المعلّقة (صراع إصدار) التي تحتاج تدخلاً بشرياً.
+  ///
+  /// كان الصراع يُسجَّل في `sync_queue` بحالة `conflict`، ولا تعرضه شاشة
+  /// المزامنة على الهاتف إطلاقاً — لا في الشبكة الإحصائية ولا في الشريط
+  /// العلوي. فالنتيجة أن سجلاً قد لا يُرفع أبداً ويبقى المستخدم يرى «فشل: ٠»
+  /// و«قيد الانتظار: ٠» بلا أي إشارة إلى وجود شيء ينتظر قراراً منه. هذا
+  /// الحقل هو ما يجعل الصراع مرئياً على الهاتف.
+  final int conflictCount;
   final bool isSyncing;
   final DateTime? lastSyncAt;
   final SyncConnectionStatus connectionStatus;
@@ -23,34 +32,49 @@ class SyncState {
   /// يحدث ولا يمكن تشخيصه. هذه القيمة هي ما يجعل الخطأ مرئياً.
   final String? lastError;
 
+  /// هل المزامنة التلقائية مفعّلة؟
+  ///
+  /// م4: هذا الحقل هو **المصدر الوحيد** لحالة الإعداد. كان المحرك يقرأ
+  /// المفتاح `auto_sync_enabled` مباشرة، وشاشة الإعدادات تكتبه عبر مزوّد
+  /// ثانٍ (`autoSyncProvider`) لا يعرف المحرك عنه شيئاً — فيتفعّل الإعداد
+  /// ظاهرياً و«الواقع» مختلف. الآن الحالة تنتقل في [SyncState]، والمزوّد
+  /// الثاني صار مشتقاً منها.
+  final bool autoSyncEnabled;
+
   const SyncState({
     this.pendingCount = 0,
     this.syncedCount = 0,
     this.failedCount = 0,
+    this.conflictCount = 0,
     this.isSyncing = false,
     this.lastSyncAt,
     this.connectionStatus = SyncConnectionStatus.unknown,
     this.lastError,
+    this.autoSyncEnabled = true,
   });
 
   SyncState copyWith({
     int? pendingCount,
     int? syncedCount,
     int? failedCount,
+    int? conflictCount,
     bool? isSyncing,
     DateTime? lastSyncAt,
     SyncConnectionStatus? connectionStatus,
     String? lastError,
+    bool? autoSyncEnabled,
     bool clearError = false,
   }) {
     return SyncState(
       pendingCount: pendingCount ?? this.pendingCount,
       syncedCount: syncedCount ?? this.syncedCount,
       failedCount: failedCount ?? this.failedCount,
+      conflictCount: conflictCount ?? this.conflictCount,
       isSyncing: isSyncing ?? this.isSyncing,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,
       connectionStatus: connectionStatus ?? this.connectionStatus,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
     );
   }
 }
@@ -122,6 +146,7 @@ class SyncNotifier extends StateNotifier<SyncState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       autoSyncEnabled = prefs.getBool('auto_sync_enabled') ?? true;
+      state = state.copyWith(autoSyncEnabled: autoSyncEnabled);
     } catch (e) {
       debugPrint('madjana: sync loadAutoSyncPref: $e');
     }
@@ -139,12 +164,29 @@ class SyncNotifier extends StateNotifier<SyncState> {
     state = const SyncState();
   }
 
-  void setAutoSync(bool enabled) {
+  /// تفعيل/إيقاف المزامنة التلقائية — يحفظ الإعداد ويحدّث الحالة المنشورة.
+  ///
+  /// م4: كان يغيّر الحقل الداخلي فقط ولا يحفظ، فيعود الإعداد إلى قيمته
+  /// القديمة بعد إعادة التشغيل، ويبقى المزوّد الثاني (`autoSyncProvider`)
+  /// يكتب المفتاح نفسه بمعزل عن المحرك. الآن الكتابة هنا وحدها.
+  Future<void> setAutoSync(bool enabled) async {
     autoSyncEnabled = enabled;
+    state = state.copyWith(autoSyncEnabled: enabled);
     if (!enabled) {
       _stopPeriodicSync();
     } else if (state.connectionStatus != SyncConnectionStatus.disconnected) {
       _startPeriodicSync();
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('auto_sync_enabled', enabled);
+    } catch (e) {
+      // حفظ الإعداد فشل: الحالة في الذاكرة صحيحة لكن الإعداد لن يبقى بعد
+      // إعادة التشغيل — نُبقي debugPrint للمتشمّص ونُظهر السبب للمستخدم.
+      debugPrint('madjana: sync setAutoSync persist: $e');
+      state = state.copyWith(
+        lastError: 'لم يُحفظ إعداد المزامنة التلقائية: $e',
+      );
     }
   }
 
@@ -181,11 +223,22 @@ class SyncNotifier extends StateNotifier<SyncState> {
     final pending = await repository.getPendingCount();
     final synced = await repository.getSyncedCount();
     final failed = await repository.getFailedCount();
+    // التعارضات تُقرأ أيضاً: بلا هذا السطر لا يظهر على الهاتف أي أثر
+    // لسجلٍّ علِق في صراع إصدار، ويظن المستخدم أن كل شيء مُزامَن.
+    int conflicts;
+    try {
+      conflicts = await repository.getConflictCount();
+    } catch (e) {
+      // فشل قراءة العدّاد لا يجوز أن يُسقِط تحديث بقية العدّادات.
+      debugPrint('madjana: قراءة عدد التعارضات فشلت: $e');
+      conflicts = state.conflictCount;
+    }
 
     state = state.copyWith(
       pendingCount: pending,
       syncedCount: synced,
       failedCount: failed,
+      conflictCount: conflicts,
     );
   }
 

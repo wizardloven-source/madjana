@@ -15,7 +15,9 @@ dependencies:
 
   flutter_riverpod: ^2.5.1
   supabase_flutter: ^2.7.0
-  intl: 0.20.2
+  # مرن كي يتمكّن flutter_localizations (Flutter 3.50.3) من طلب ^0.20.3
+  # دون الانحباس على 0.20.2. كان التثبيت الحرفي يمنع حل الاعتماديات.
+  intl: ^0.20.2
   fl_chart: ^0.69.0
   flutter_dotenv: ^5.1.0
   uuid: ^4.2.1

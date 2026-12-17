@@ -147,11 +147,21 @@ class _OldFlockWizardScreenState extends ConsumerState<OldFlockWizardScreen> {
       }
 
       // 3. حفظ الأرصدة الافتتاحية
+      //
+      // الأرقام هنا **إجماليات تراكمية** منذ بداية الدورة حتى الآن (نص
+      // الخطوة الثانية)، وليست حركات يومية مؤرَّخة. لذلك تُعلَّم
+      // `isAggregated: true` مع `asOfDate = الآن`:
+      //  • تُحتسب كاملة في الوضع «تراكمي»؛
+      //  • لا تظهر في تقارير «فترة» (لا تاريخ يوم لها)؛
+      //  • **لا تُوزَّع** على منحنى أيام وهمي، وأي فرق مع تفصيل العنابر
+      //    يظهر كتحذير مراجعة مرئي (OpeningBalanceAudit).
       final balance = OpeningBalanceModel(
         id: flockId,
         farmId: _farmId,
         flockId: flockId,
         createdAt: _startDate,
+        isAggregated: true,
+        asOfDate: DateTime.now(),
         eggsProduced: _toInt(_eggsProducedCtrl),
         eggsDispatched: _toInt(_eggsDispatchedCtrl),
         feedConsumedKg: _toDouble(_feedConsumedCtrl),
@@ -164,9 +174,22 @@ class _OldFlockWizardScreenState extends ConsumerState<OldFlockWizardScreen> {
       await ref.read(openingBalanceRepositoryProvider).save(balance);
 
       if (!mounted) return;
+      // تحذيرات المراجعة لا تُصلَح تلقائياً — تُعرض للمستخدم كما هي.
+      final issues = OpeningBalanceAudit.check(balance);
+      final errors = issues.where((i) => i.isError).toList();
+      final warnings = issues.where((i) => !i.isError).toList();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم حفظ القطيع القديم والأرصدة بنجاح')),
+        SnackBar(
+          content: Text(issues.isEmpty
+              ? 'تم حفظ القطيع القديم والأرصدة بنجاح'
+              : 'تم الحفظ مع ${issues.length} ملاحظة مراجعة — راجع الأرصدة'),
+          duration: const Duration(seconds: 6),
+        ),
       );
+      if (issues.isNotEmpty) {
+        await _showAuditWarnings(errors, warnings);
+        if (!mounted) return;
+      }
       ref.read(dataRefreshTickProvider.notifier).state++;
       Navigator.pop(context);
     } catch (e) {
@@ -174,6 +197,56 @@ class _OldFlockWizardScreenState extends ConsumerState<OldFlockWizardScreen> {
       setState(() => _saving = false);
       _showSnack('فشل الحفظ: $e');
     }
+  }
+
+  /// نافذة تحذيرات المراجعة — الفرق يُعرض ولا يُخفي.
+  Future<void> _showAuditWarnings(
+    List<OpeningBalanceAuditIssue> errors,
+    List<OpeningBalanceAuditIssue> warnings,
+  ) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('ملاحظات على الأرصدة الافتتاحية'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'حُفظت الأرصدة كما أدخلتها (إجماليات تراكمية لا تُوزَّع على '
+                'أيام). راجع الملاحظات التالية للتأكد من دقتها:',
+              ),
+              const SizedBox(height: 12),
+              for (final issue in [...errors, ...warnings])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        issue.isError
+                            ? Icons.error_outline
+                            : Icons.warning_amber_outlined,
+                        size: 18,
+                        color: issue.isError ? Colors.red : Colors.orange,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(issue.message)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('تم'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override

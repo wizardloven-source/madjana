@@ -705,6 +705,13 @@ class _FarmDetailViewState extends ConsumerState<_FarmDetailView> {
   List<UserModel> _users = [];
   bool _loading = true;
 
+  /// سبب فشل آخر محاولة تحميل، أو null عند النجاح.
+  ///
+  /// (م4) كان الفشل يُطبع في سجل التصحيح فقط، فتظهر الشاشة فارغة وكأن المزرعة
+  /// أو مستخدميها غير موجودين. الآن يظهر تنبيه صريح مع زرّ «إعادة المحاولة»،
+  /// ولا نخفي البيانات المحمّلة سابقاً إن وُجدت.
+  String? _loadError;
+
   @override
   void initState() {
     super.initState();
@@ -712,7 +719,10 @@ class _FarmDetailViewState extends ConsumerState<_FarmDetailView> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final repo = ref.read(userAdminRepositoryProvider);
       final farms = await repo.getAllFarms();
@@ -731,6 +741,10 @@ class _FarmDetailViewState extends ConsumerState<_FarmDetailView> {
       });
     } catch (e) {
       debugPrint('madjana: farm detail load skipped: $e');
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.toString().replaceFirst('Exception: ', '');
+      });
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -935,6 +949,40 @@ class _FarmDetailViewState extends ConsumerState<_FarmDetailView> {
               color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
             ),
           ),
+          const SizedBox(height: 24),
+          // (م4) فشل التحميل كان صامتاً: تُعرض الشاشة فارغة وكأن لا مستخدمين.
+          // الآن يظهر السبب + إعادة المحاولة، مع إبقاء أي بيانات محمّلة سابقاً.
+          if (_loadError != null) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      size: 20, color: Colors.red),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'تعذّر تحميل بيانات هذه المدجنة ومستخدميها.\n$_loadError',
+                      style: const TextStyle(fontSize: 13, height: 1.5),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: const Text('إعادة المحاولة'),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
           // بطاقات معلومات المدجنة
           Row(

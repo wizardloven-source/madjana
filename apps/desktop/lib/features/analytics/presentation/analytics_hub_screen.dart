@@ -476,10 +476,13 @@ class _FlockPerformanceCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final counts = ref.watch(effectiveFlockCountsProvider(flock.farmId));
     final effective = counts.value?[flock.id] ?? flock.currentCount;
+    // سعر البيضة الحقيقي من الفواتير — كان 0 فيصير الإيراد التقديري صفراً.
+    final eggPrice =
+        ref.watch(eggPriceProvider((farmId: flock.farmId, range: range)));
     final perfAsync = ref.watch(flockPerformanceProvider(
         (flock: flock.copyWith(currentCount: effective),
             range: range,
-            pricePerEgg: 0)));
+            pricePerEgg: eggPrice.value?.pricePerEgg ?? 0)));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -960,10 +963,17 @@ class _FlockOpsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final counts = ref.watch(effectiveFlockCountsProvider(flock.farmId));
     final effective = counts.value?[flock.id] ?? flock.currentCount;
+    final eggPrice =
+        ref.watch(eggPriceProvider((farmId: flock.farmId, range: range)));
     final perfAsync = ref.watch(flockPerformanceProvider(
         (flock: flock.copyWith(currentCount: effective),
             range: range,
-            pricePerEgg: 0)));
+            pricePerEgg: eggPrice.value?.pricePerEgg ?? 0)));
+    // (م4) ربحية القطيع كانت محسوبة في المزوّد ولا يقرأها أي widget ⇒ بيانات
+    // مالية دقيقة (فواتير فعلية + أدوية بسعرها) لا تصل للمستخدم. تُعرض هنا
+    // كسطر ثانٍ تحت اسم القطيع.
+    final profitAsync = ref.watch(
+        flockProfitabilityProvider((flock: flock, range: range)));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -978,7 +988,15 @@ class _FlockOpsCard extends ConsumerWidget {
           leading: const Icon(Icons.pets, size: 20, color: Colors.blue),
           title: Text(flock.breed,
               style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text('$effective طائر — ${flock.ageLabel}'),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$effective طائر — ${flock.ageLabel}'),
+              _FlockMarginLine(profitability: profitAsync.value),
+            ],
+          ),
+          isThreeLine: true,
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -994,6 +1012,29 @@ class _FlockOpsCard extends ConsumerWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// سطر «الإيراد / الهامش» لقطيع واحد، أو لا شيء قبل وصول البيانات.
+class _FlockMarginLine extends StatelessWidget {
+  final FlockProfitability? profitability;
+
+  const _FlockMarginLine({required this.profitability});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = profitability;
+    if (p == null) return const SizedBox.shrink();
+    final color = p.estimatedMargin >= 0 ? Colors.green : Colors.red;
+    final estimateMark = p.revenueIsEstimated ? ' (إيراد تقديري)' : '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        'إيراد ${Formatters.formatCurrency(p.revenue)}$estimateMark — '
+        'هامش ${Formatters.formatCurrency(p.estimatedMargin)}',
+        style: TextStyle(fontSize: 11, color: color),
       ),
     );
   }

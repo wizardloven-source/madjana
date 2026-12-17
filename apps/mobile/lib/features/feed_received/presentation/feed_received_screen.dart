@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -7,6 +9,7 @@ import '../../../shared/widgets/date_picker_field.dart';
 import '../../../shared/widgets/modern_ui.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
+import '../../sync/providers/sync_provider.dart';
 import '../providers/feed_received_provider.dart';
 
 /// شاشة استلام علف
@@ -26,7 +29,8 @@ class _FeedReceivedScreenState extends ConsumerState<FeedReceivedScreen> {
   String? _selectedFarmId;
   FeedEntryMode _entryMode = FeedEntryMode.bags;
   double _quantity = 0;
-  double _kgPerBag = 50.0; // افتراضي السيرفر — يُحدّث من farmSettings في build
+  // ═══ PHASE 3: الثابت 50 كان مكرّراً في هذا الملف وفي `AppConstants.kgPerBag`
+  double _kgPerBag = AppConstants.kgPerBag; // افتراضي — يُحدّث من farmSettings
   FeedType? _selectedFeedType;
   final _supplierController = TextEditingController();
   final _invoiceController = TextEditingController();
@@ -162,6 +166,8 @@ class _FeedReceivedScreenState extends ConsumerState<FeedReceivedScreen> {
         _invoiceController.clear();
         _notesController.clear();
       });
+      // رفع فوري بعد الحفظ — بدونه يبقى السجل «في الانتظار» حتى 30 ثانية.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } else {
       _showError(result.error ?? 'فشل الحفظ');
     }
@@ -180,7 +186,7 @@ class _FeedReceivedScreenState extends ConsumerState<FeedReceivedScreen> {
     final farmSettings = farmSettingsAsync.value?.farm;
     // _kgPerBag ليس في build — يُستخدم فقط عند الحفظ (_quantityKg).
     // تحديثه مباشرة بدون setState يتجنب rebuild غير ضروري.
-    _kgPerBag = farmSettings?.feedBagWeightKg ?? 50.0;
+    _kgPerBag = farmSettings?.feedBagWeightKg ?? AppConstants.kgPerBag;
 
     return Scaffold(
       appBar: AppBar(title: const Text('استلام علف')),

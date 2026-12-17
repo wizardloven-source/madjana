@@ -55,6 +55,9 @@ final feedConsumptionProvider =
     StateNotifierProvider<FeedConsumptionNotifier, bool>((ref) {
   return FeedConsumptionNotifier(
     repository: ref.watch(feedRepositoryProvider),
-    saveUseCase: SaveFeedConsumptionUseCase(ref.watch(feedRepositoryProvider)),
+    saveUseCase: SaveFeedConsumptionUseCase(
+      repository: ref.watch(feedRepositoryProvider),
+      flockRepository: ref.watch(flockRepositoryProvider),
+    ),
   );
 });

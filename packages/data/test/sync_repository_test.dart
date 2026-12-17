@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:core/core.dart';
+import 'package:data/src/datasources/local/daos/dispatch_request_dao.dart';
 import 'package:data/src/datasources/local/local_database.dart';
 import 'package:data/src/repositories/sync_repository_impl.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -751,6 +753,260 @@ void main() {
       expect(history, hasLength(1));
       expect(history.first['uploaded'], 1);
       expect(history.first['downloaded'], 1);
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // دورة حياة طلبات التخريج (approvals) عبر محرّك المزامنة
+  // موبايل → SQLite → sync_queue → رفع → سحب → شاشة الموافقات على الديسكتوب
+  // ═══════════════════════════════════════════════════════════════
+  group('dispatch_requests عبر محرّك المزامنة', () {
+    test('INSERT يُرفع بحمولة موحّدة الأعمدة', () async {
+      // العامل على الموبايل: DAO يسجّل الطلب في الطابور
+      final dao = DispatchRequestDao();
+      final requestId = await dao.insert(DispatchRequestModel(
+        farmId: 'farm-1',
+        customerId: 'c1',
+        cartons: 3,
+        trays: 2,
+        stockEggs: 900,
+        workerId: 'w1',
+        createdAt: DateTime(2026, 9, 1),
+      ));
+
+      String? capturedBody;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/functions/v1/sync_records')) {
+          capturedBody = request.body;
+          return jsonReply(
+            jsonEncode({
+              'affected': 1,
+              'skipped': 0,
+              'errors': 0,
+              'details': [
+                {
+                  'record_id': requestId,
+                  'table_name': 'dispatch_requests',
+                  'status': 'ok',
+                  'new_version': 2,
+                },
+              ],
+            }),
+            request,
+          );
+        }
+        return jsonReply(
+          jsonEncode(
+              {'latest_version': 0, 'resync_required': false, 'changes': []}),
+          request,
+        );
+      });
+
+      final repo = buildRepo(client);
+      final result = await repo.syncNow('farm-1');
+      expect(result.uploadedCount, 1);
+      expect(result.failedCount, 0);
+
+      // الحمولة المرسلة إلى Edge Function تحمل الاسم الموحّد والفارم الصريح
+      expect(capturedBody, isNotNull);
+      final sent = jsonDecode(capturedBody!) as Map<String, dynamic>;
+      final record = (sent['records'] as List).single as Map<String, dynamic>;
+      expect(record['table_name'], 'dispatch_requests');
+      expect(record['operation'], 'insert');
+      expect(record['farm_id'], 'farm-1');
+
+      final data = record['data'] as Map<String, dynamic>;
+      expect(data['cartons'], 3);
+      expect(data['trays'], 2);
+      expect(data['total_eggs'], 3 * 360 + 2 * 30);
+      expect(data['stock_eggs'], 900);
+      expect(data['worker_id'], 'w1');
+      expect(data['status'], 'pending');
+      // لا أسماء قديمة ولا أعمدة نظامية في الحمولة
+      expect(data.containsKey('requested_cartons'), isFalse);
+      expect(data.containsKey('requested_trays'), isFalse);
+      expect(data.containsKey('version'), isFalse);
+
+      // بعد نجاح الرفع: version يُكتب محلياً (OCC) وصف الطابور يصبح synced
+      final db = await LocalDatabase.database;
+      final row = (await db.query('dispatch_requests',
+              where: 'id = ?', whereArgs: [requestId]))
+          .single;
+      expect(row['version'], 2);
+
+      final queueRow = (await db.query('sync_queue',
+              where: 'record_id = ?', whereArgs: [requestId]))
+          .single;
+      expect(queueRow['table_name'], 'dispatch_requests');
+      expect(queueRow['status'], 'synced');
+    });
+
+    test('قرار المدير يُرفع كـ UPDATE مع previous_version', () async {
+      final dao = DispatchRequestDao();
+      final requestId = await dao.insert(DispatchRequestModel(
+        farmId: 'farm-1',
+        customerId: 'c1',
+        cartons: 1,
+        trays: 0,
+        stockEggs: 30,
+        workerId: 'w1',
+        createdAt: DateTime(2026, 9, 2),
+      ));
+
+      // المدير يعتمد الطلب محلياً
+      await dao.approve(id: requestId, decidedBy: 'm1');
+
+      final bodies = <String>[];
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/functions/v1/sync_records')) {
+          bodies.add(request.body);
+          final decoded = jsonDecode(request.body) as Map<String, dynamic>;
+          final records = decoded['records'] as List;
+          final details = records.map((r) {
+            final m = r as Map<String, dynamic>;
+            return {
+              'record_id': m['record_id'],
+              'table_name': m['table_name'],
+              'status': 'ok',
+              'new_version': 2,
+            };
+          }).toList();
+          return jsonReply(
+            jsonEncode({
+              'affected': records.length,
+              'skipped': 0,
+              'errors': 0,
+              'details': details,
+            }),
+            request,
+          );
+        }
+        return jsonReply(
+          jsonEncode(
+              {'latest_version': 0, 'resync_required': false, 'changes': []}),
+          request,
+        );
+      });
+
+      final repo = buildRepo(client);
+      await repo.syncNow('farm-1');
+
+      // آخر دفعة رفع يجب أن تحمل عملية UPDATE للطلب
+      final all = bodies.expand((b) {
+        final decoded = jsonDecode(b) as Map<String, dynamic>;
+        return (decoded['records'] as List).cast<Map<String, dynamic>>();
+      }).toList();
+
+      final updates = all
+          .where((r) =>
+              r['table_name'] == 'dispatch_requests' &&
+              r['operation'] == 'update')
+          .toList();
+      expect(updates, hasLength(1));
+      final upd = updates.single;
+      expect(upd['record_id'], requestId);
+      expect(upd['previous_version'], 1);
+      expect((upd['data'] as Map<String, dynamic>)['status'], 'approved');
+    });
+
+    test('سحب طلب جديد من الخادم يُظهره في قراءة الديسكتوب المحلية',
+        () async {
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/rest/v1/rpc/pull_remote_changes')) {
+          return jsonReply(
+            jsonEncode({
+              'latest_version': 7,
+              'resync_required': false,
+              'changes': [
+                {
+                  'table_name': 'dispatch_requests',
+                  'record_id': 'remote-req-1',
+                  'operation': 'INSERT',
+                  'server_version': 7,
+                  'payload': {
+                    'farm_id': 'farm-1',
+                    'customer_id': 'c9',
+                    'cartons': 2,
+                    'trays': 1,
+                    'total_eggs': 750,
+                    'stock_eggs': 100,
+                    'status': 'pending',
+                    'worker_id': 'w7',
+                    'created_at': '2026-09-03T08:00:00.000Z',
+                  },
+                },
+              ],
+            }),
+            request,
+          );
+        }
+        return jsonReply(
+          jsonEncode(
+              {'latest_version': 0, 'resync_required': false, 'changes': []}),
+          request,
+        );
+      });
+
+      final repo = buildRepo(client);
+      final result = await repo.pullAndMerge('farm-1');
+      expect(result.appliedCount, 1);
+
+      // شاشة الموافقات على الديسكتوب تقرأ من SQLite لا من Supabase
+      final dao = DispatchRequestDao();
+      final pending = await dao.getPending(farmId: 'farm-1');
+      expect(pending, hasLength(1));
+      expect(pending.single.id, 'remote-req-1');
+      expect(pending.single.totalEggs, 750);
+      expect(pending.single.stockEggs, 100);
+      expect(pending.single.isPending, isTrue);
+      expect(await dao.countPending(farmId: 'farm-1'), 1);
+
+      // سحب UPDATE للقرار يحدّث السجل المحلي كمعتمد
+      final client2 = MockClient((request) async {
+        if (request.url.path.endsWith('/rest/v1/rpc/pull_remote_changes')) {
+          return jsonReply(
+            jsonEncode({
+              'latest_version': 9,
+              'resync_required': false,
+              'changes': [
+                {
+                  'table_name': 'dispatch_requests',
+                  'record_id': 'remote-req-1',
+                  'operation': 'UPDATE',
+                  'server_version': 9,
+                  'payload': {
+                    'farm_id': 'farm-1',
+                    'customer_id': 'c9',
+                    'cartons': 2,
+                    'trays': 1,
+                    'total_eggs': 750,
+                    'stock_eggs': 100,
+                    'status': 'approved',
+                    'worker_id': 'w7',
+                    'decided_by': 'm1',
+                    'created_at': '2026-09-03T08:00:00.000Z',
+                  },
+                },
+              ],
+            }),
+            request,
+          );
+        }
+        return jsonReply(
+          jsonEncode(
+              {'latest_version': 0, 'resync_required': false, 'changes': []}),
+          request,
+        );
+      });
+
+      final repo2 = buildRepo(client2);
+      await repo2.pullAndMerge('farm-1');
+
+      expect(await dao.countPending(farmId: 'farm-1'), 0);
+      final decided = await dao.getById('remote-req-1');
+      expect(decided, isNotNull);
+      expect(decided!.isApproved, isTrue);
+      expect(decided.decidedBy, 'm1');
     });
   });
 }

@@ -1,4 +1,4 @@
-﻿import 'package:core/core.dart';
+import 'package:core/core.dart';
 import 'supabase_api.dart';
 
 /// ظ…طµط¯ط± ط¨ظٹط§ظ†ط§طھ ط§ظ„ط£ط±طµط¯ط© ط§ظ„ط§ظپطھطھط§ط­ظٹط© ط¹ط¨ط± Supabase
@@ -34,7 +34,12 @@ class SupabaseOpeningBalanceDatasource {
   }
 
   Future<void> upsert(OpeningBalanceModel balance) async {
-    await _api.from('opening_balances').upsert(balance.toJson()).run();
+    // `is_aggregated` و`as_of_date` عمودان محليان فقط (v33): جدول الخادم لا
+    // يملكهما، فنحذفهما من الحمولة بدل إرسال مفتاح مجهول قد يُرفض الصف كله.
+    final json = Map<String, dynamic>.from(balance.toJson())
+      ..remove('is_aggregated')
+      ..remove('as_of_date');
+    await _api.from('opening_balances').upsert(json).run();
   }
 
   Future<void> delete(String farmId, String flockId) async {

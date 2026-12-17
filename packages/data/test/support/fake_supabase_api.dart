@@ -127,6 +127,12 @@ class _FakeRead implements RemoteRead {
   }
 
   @override
+  RemoteRead or(String filters) {
+    _filters.add(('or', 'or', filters));
+    return this;
+  }
+
+  @override
   RemoteRead order(String column, {bool ascending = true}) {
     _order = column;
     _asc = ascending;
@@ -218,7 +224,24 @@ class _FakeRead implements RemoteRead {
   }
 
   bool _matchesFilters(Map<String, dynamic> row) =>
-      _filters.every((f) => _matchesCell(row[f.$2], f.$1, f.$3));
+      _filters.every((f) => f.$1 == 'or'
+          ? _matchesOrFilter(row, '${f.$3}')
+          : _matchesCell(row[f.$2], f.$1, f.$3));
+
+  /// يقيّم فلتر `or` بصيغة Supabase: `col.eq.val,col2.eq.val2` (أي شرط يتحقق).
+  bool _matchesOrFilter(Map<String, dynamic> row, String filters) {
+    for (final part in filters.split(',')) {
+      final bits = part.split('.');
+      if (bits.length < 3) continue;
+      final actual = row[bits[0]];
+      final op = bits[1];
+      final raw = bits.sublist(2).join('.');
+      if (op == 'eq' && '$actual' == raw) return true;
+      if (op == 'is' && raw == 'null' && actual == null) return true;
+      if (op == 'neq' && '$actual' != raw) return true;
+    }
+    return false;
+  }
 
   bool _matchesCell(dynamic actual, String op, dynamic expected) {
     switch (op) {

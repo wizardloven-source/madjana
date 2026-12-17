@@ -17,6 +17,19 @@ class MortalityModel {
   final int version;
   final int? previousVersion;
 
+  /// حالة المراجعة — يضبطها الخادم فقط (قراءة فقط على العميل).
+  /// 'pending' | 'approved' | 'returned'
+  final String reviewStatus;
+
+  /// ملاحظة المراجع (عند الإرجاع)
+  final String? reviewNote;
+
+  /// وقت المراجعة (من الخادم)
+  final DateTime? reviewedAt;
+
+  /// معرّف من راجع السجل (من الخادم)
+  final String? reviewedBy;
+
   const MortalityModel({
     this.id,
     required this.farmId,
@@ -32,6 +45,10 @@ class MortalityModel {
     this.sectionNo,
     this.version = 1,
     this.previousVersion,
+    this.reviewStatus = 'pending',
+    this.reviewNote,
+    this.reviewedAt,
+    this.reviewedBy,
   });
 
   MortalityModel copyWith({
@@ -49,6 +66,11 @@ class MortalityModel {
     int? sectionNo,
     int? version,
     int? previousVersion,
+    String? reviewStatus,
+    String? reviewNote,
+    DateTime? reviewedAt,
+    String? reviewedBy,
+    bool clearImage = false,
   }) {
     return MortalityModel(
       id: id ?? this.id,
@@ -59,12 +81,20 @@ class MortalityModel {
       reason: reason ?? this.reason,
       reasonOther: reasonOther ?? this.reasonOther,
       notes: notes ?? this.notes,
-      imageUrl: imageUrl ?? this.imageUrl,
+      // ═══ PHASE 3: `copyWith(imageUrl: null)` لا يُصفّر الحقل (كل الحقول
+      // تستخدم `?? this.x`). فشل رفع الصورة يستوجب مسح مسار الملف المحلي
+      // قبل إرسال السجل، وإلا وصل مسار جهاز العامل إلى الخادم. لذلك أُضيف
+      // علم صريح على نمط `ExpenseModel.clearFlock`.
+      imageUrl: clearImage ? null : (imageUrl ?? this.imageUrl),
       workerId: workerId ?? this.workerId,
       syncStatus: syncStatus ?? this.syncStatus,
       sectionNo: sectionNo ?? this.sectionNo,
       version: version ?? this.version,
       previousVersion: previousVersion ?? this.previousVersion,
+      reviewStatus: reviewStatus ?? this.reviewStatus,
+      reviewNote: reviewNote ?? this.reviewNote,
+      reviewedAt: reviewedAt ?? this.reviewedAt,
+      reviewedBy: reviewedBy ?? this.reviewedBy,
     );
   }
 
@@ -88,6 +118,13 @@ class MortalityModel {
         orElse: () => SyncStatus.pending,
       ),
       version: json['version'] as int? ?? 1,
+      // ═══ حالة المراجعة — قراءة فقط من الخادم (لا تُرسل أبداً) ═══
+      reviewStatus: (json['review_status'] as String?) ?? 'pending',
+      reviewNote: json['review_note'] as String?,
+      reviewedAt: json['reviewed_at'] != null
+          ? DateTime.tryParse(json['reviewed_at'] as String)
+          : null,
+      reviewedBy: json['reviewed_by'] as String?,
     );
   }
 

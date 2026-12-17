@@ -43,6 +43,16 @@ abstract class FlockRepository {
 
   /// إنهاء دورة قطيع
   Future<void> endFlock(String flockId);
+
+  /// يتحقق أن [flockId] يخصّ [farmId] فعلاً.
+  ///
+  /// يُستخدم قبل حفظ أي سجل مرتبط بقطيع، لمنع ربط سجل قطيع بمزرعة أخرى
+  /// (يحدث عند تبديل المزرعة في الواجهة مع بقاء قطيع محدد من المزرعة السابقة).
+  /// يُرجع false إذا لم يوجد القطيع أو كان تابعاً لمزرعة أخرى.
+  Future<bool> validateFarmFlockOwnership({
+    required String farmId,
+    required String flockId,
+  });
 }
 
 /// إدارة المستخدمين

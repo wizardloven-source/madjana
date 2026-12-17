@@ -11,6 +11,7 @@ import 'features/auth/providers/auth_provider.dart';
 import 'features/shell/presentation/manager_shell.dart';
 import 'features/shell/presentation/system_admin_shell.dart';
 import 'features/splash/presentation/splash_screen.dart';
+import 'shared/widgets/failure_listener.dart';
 
 /// التطبيق الرئيسي لتطبيق سطح المكتب (للمدير)
 class MadjanaDesktopApp extends ConsumerWidget {
@@ -53,6 +54,7 @@ class MadjanaDesktopApp extends ConsumerWidget {
     return MaterialApp(
       title: 'YAseen Farm',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: appScaffoldMessengerKey,
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
       themeMode: themeMode,
@@ -63,6 +65,10 @@ class MadjanaDesktopApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      // يستهلك حالات الفشل الصريحة من طبقة البيانات ويعرضها للمستخدم
+      // بدل أن تبقى في سجل التصحيح فقط (م4).
+      builder: (context, child) =>
+          FailureListener(child: child ?? const SizedBox.shrink()),
       home: _SplashThenHome(child: home),
     );
   }

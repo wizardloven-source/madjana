@@ -20,6 +20,11 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
   DateTime _toDate = DateTime.now();
   ExpenseCategory? _categoryFilter;
 
+  // عدد الصحون في ربطية الكرتون لهذه المزرعة — يُقرأ من `farms.trays_per_bundle`
+  // لا من ثابت مكتوب، لأن المزارع تختلف في حجم الربطية (بند 2 من المرحلة 3).
+  // الفشل في قراءته لا يُعطّل الشاشة: يبقى الافتراضي المعتمد.
+  int _traysPerBundle = AppConstants.traysPerBundle;
+
   String get _farmId => ref.read(authProvider).currentUser?.farmId ?? '';
 
   @override
@@ -30,6 +35,27 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
 
   double get _total => _expenses.fold(0, (s, e) => s + e.amount);
 
+  /// وصف صف شراء الصحون: عدد الربطات، سعر الربطة، ثم سعر الصحن والكرتون.
+  ///
+  /// كان الوصف يعرض `المبلغ ÷ الربطات` فقط، وهو سعر الربطة لا الصحن. المدير
+  /// يشتري بالمبلغ ويبيع بالكرتون، فالسعران الوسيطان (الصحن والكرتون) هما
+  /// الرقمان الغائبان — وهما ما يُشتق الآن في `UnitCostCalculator` بدل الحساب
+  /// اليدوي على الآلة الحاسبة.
+  String _cartonDescription(ExpenseModel e) {
+    final bundles = e.cartonBundles ?? 0;
+    final costs = UnitCostCalculator.cartonPurchaseCosts(
+      amount: e.amount,
+      bundles: bundles,
+      traysPerBundle: _traysPerBundle,
+    );
+    final perBundle = NumberFormat('#,##0.##').format(costs.perBundle);
+    if (!costs.isUsable) return '$bundles ربطة × $perBundle';
+    final perTray = NumberFormat('#,##0.####').format(costs.perTray);
+    final perCarton = NumberFormat('#,##0.##').format(costs.perCarton);
+    return '$bundles ربطة × $perBundle'
+        ' (الصحن $perTray · الكرتون $perCarton)';
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
@@ -38,6 +64,20 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
             fromDate: _fromDate,
             toDate: _toDate,
           );
+      // إعدادات المزرعة: قراءة مستقلة ومحمية، لأن سعر الكرتون المعروض
+      // مجرّد توضيح إضافي ولا يجوز أن يُسقط جدول المصروفات عند فشله.
+      if (_farmId.isNotEmpty) {
+        try {
+          final farm = await ref.read(farmRepositoryProvider).getFarm(_farmId);
+          if (farm.traysPerBundle > 0) {
+            _traysPerBundle = farm.traysPerBundle;
+          }
+        } catch (e) {
+          // تبقى القيمة الافتراضية.
+          // M10: نطبع السبب — سعر الكرتون توضيحي، لكن فشل قراءته يجب ألا يمرّ صامتاً.
+          debugPrint('madjana: expenses farm settings read failed: $e');
+        }
+      }
       if (!mounted) return;
       setState(() {
         _expenses = _categoryFilter == null
@@ -457,7 +497,7 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
                       DataCell(Text(e.category.label)),
                       DataCell(Text(
                           isCarton
-                              ? '${e.cartonBundles} ربطة × سعر (${(e.amount / e.cartonBundles!).toStringAsFixed(2)})'
+                              ? _cartonDescription(e)
                               : (e.description ?? '-'))),
                       DataCell(Text(
                           '${NumberFormat('#,##0.##').format(e.amount)} $currency')),

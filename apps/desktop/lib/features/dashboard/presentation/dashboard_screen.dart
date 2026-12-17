@@ -30,10 +30,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   List<InventoryItemModel> _inventoryItems = [];
   List<FeedConsumptionModel> _consumptionWeek = [];
   List<OpeningBalanceModel> _openingBalances = [];
+  /// ملاحظات مراجعة الأرصدة الافتتاحية — تُعرض للمستخدم لا في السجل فقط.
+  List<OpeningBalanceAuditIssue> _openingIssues = const [];
   double _outstanding = 0;
   double _collected = 0;
   double _feedStock = 0;
   int _pendingApprovals = 0;
+  /// لم تُقرأ طلبات الموافقة: إمّا لغياب مزرعة محددة، وإمّا لفشل القراءة.
+  /// الفصل بينهما مقصود: «لا مزرعة» حالة إعداد، و«تعذّر القراءة» حالة عطل،
+  /// وكلتاهما تُعرض صراحةً بدل إظهار صفر كاذب.
+  bool _approvalsNoFarm = false;
+  bool _approvalsFailed = false;
   List<PaymentModel> _payments = [];
   List<EggProductionModel> _allEggs = [];
   double _expensesToday = 0;
@@ -140,39 +147,60 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         toDate: today,
       );
 
-      // مخزون البيض الحالي = كل الإنتاج - كل التخريج
-      _currentEggStock = _allEggs.fold<int>(0, (s, e) => s + e.totalEggs) -
-          _dispatches.fold<int>(0, (s, d) => s + d.totalEggs);
-      if (_currentEggStock < 0) _currentEggStock = 0;
-
       // الأرصدة الافتتاحية للقطعان القديمة
       try {
         _openingBalances =
             await ref.read(openingBalanceRepositoryProvider).getForFarm(farmId);
-        final openingNet = _openingBalances.fold<int>(
-          0,
-          (s, b) => s + b.eggsProduced - b.eggsDispatched,
-        );
-        _currentEggStock += openingNet;
-        if (_currentEggStock < 0) _currentEggStock = 0;
+        // م4: المراجعة تُعرض للمستخدم؛ الخطأ لا يُخفى في السجل.
+        _openingIssues = OpeningBalanceAudit.checkAll(_openingBalances);
       } catch (e) {
         debugPrint('madjana: opening balances skipped: $e');
         _openingBalances = [];
+        _openingIssues = const [];
       }
 
+      // م4: مخزون البيض بمعادلة واحدة موحّدة (رصيد افتتاحي + منتج − مُخرَّج)
+      // بدل طرح يدوي هنا وطيّ ثانٍ للأرصدة بعده.
+      _currentEggStock = FarmAnalytics.eggInventory(
+        openingEggs: _openingBalances.fold<int>(
+          0,
+          (s, b) => s + b.eggsProduced - b.eggsDispatched,
+        ),
+        producedEggs: _allEggs.fold<int>(0, (s, e) => s + e.totalEggs),
+        dispatchedEggs: _dispatches.fold<int>(0, (s, d) => s + d.totalEggs),
+      );
+
       // طلبات الموافقة المعلقة من السحابة
-      try {
-        final rows = await ref
-            .read(supabaseClientProvider)
-            .from('dispatch_requests')
-            .select('id')
-            .eq('status', 'pending');
-        _pendingApprovals = (rows as List).length;
-        ref.read(pendingApprovalsProvider.notifier).state =
-            _pendingApprovals;
-      } catch (e) {
-        debugPrint('madjana: pending approvals skipped: $e');
+      //
+      // عزل المزرعة إلزامي: الاستعلام كان بلا `.eq('farm_id', …)` فيعود بعدد
+      // طلبات **كل** المزارع، فيرى مدير مزرعة عدد طلبات لا تخصّه. والفرعان
+      // التاليان يمنعان الحالتين الصامتتين:
+      //   • farmId فارغ ⇒ لا نستعلم إطلاقاً (استعلام بلا مزرعة = خلط مزارع)
+      //   • فشل القراءة ⇒ نعلن الفشل، ولا نكتب صفراً في العدّاد
+      if (farmId.trim().isEmpty) {
+        _approvalsNoFarm = true;
+        _approvalsFailed = false;
         _pendingApprovals = 0;
+        ref.read(pendingApprovalsProvider.notifier).state = 0;
+      } else {
+        try {
+          final rows = await ref
+              .read(supabaseClientProvider)
+              .from('dispatch_requests')
+              .select('id')
+              .eq('farm_id', farmId)
+              .eq('status', 'pending');
+          _pendingApprovals = (rows as List).length;
+          _approvalsNoFarm = false;
+          _approvalsFailed = false;
+          ref.read(pendingApprovalsProvider.notifier).state =
+              _pendingApprovals;
+        } catch (e) {
+          debugPrint('madjana: pending approvals read failed: $e');
+          _approvalsFailed = true;
+          _approvalsNoFarm = false;
+          _pendingApprovals = 0;
+        }
       }
     } catch (e) {
       debugPrint('DashboardScreen._load failed: $e');
@@ -243,8 +271,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final totalEggs =
         _eggRecords.fold<int>(0, (sum, e) => sum + e.totalEggs);
     // P0: Include opening balance mortality in total
-    final openingMortalityTotal = _openingBalances.fold<int>(
-        0, (s, b) => s + b.mortalityCount);
+    // م4: الأرصدة الافتتاحية تُجمَّع من نقطة واحدة.
+    final openingTotals = OpeningBalanceTotals.sum(_openingBalances);
+    final openingMortalityTotal = openingTotals.mortalityCount;
     final totalMortality =
         _mortalityRecords.fold<int>(0, (sum, m) => sum + m.count) +
             openingMortalityTotal;
@@ -319,17 +348,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final dispatchedEggs = _dispatches.fold<int>(0, (s, d) => s + d.totalEggs);
     final wastedEggs =
         _allEggs.fold<int>(0, (s, e) => s + e.brokenEggs + e.dirtyEggs);
-    final wasteRate = producedEggs > 0 ? wastedEggs / producedEggs * 100 : 0;
+    final wasteRate = FarmAnalytics.wasteRate(
+      totalEggs: producedEggs,
+      brokenEggs: _allEggs.fold<int>(0, (s, e) => s + e.brokenEggs),
+      dirtyEggs: _allEggs.fold<int>(0, (s, e) => s + e.dirtyEggs),
+    );
 
     // الأرصدة الافتتاحية للقطعان القديمة (تُضاف إلى المجاميع التراكمية)
-    final openingProduced = _openingBalances.fold<int>(
-        0, (s, b) => s + b.eggsProduced);
-    final openingDispatched = _openingBalances.fold<int>(
-        0, (s, b) => s + b.eggsDispatched);
-    final openingRevenues = _openingBalances.fold<double>(
-        0, (s, b) => s + b.totalRevenues);
-    final openingPayments = _openingBalances.fold<double>(
-        0, (s, b) => s + b.totalPayments);
+    final openingProduced = openingTotals.eggsProduced;
+    final openingDispatched = openingTotals.eggsDispatched;
+    final openingRevenues = openingTotals.totalRevenues;
+    final openingPayments = openingTotals.totalPayments;
     final totalProducedEggs = producedEggs + openingProduced;
     final totalDispatchedEggs = dispatchedEggs + openingDispatched;
 
@@ -487,6 +516,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // م4: ملاحظات الأرصدة الافتتاحية المجمّعة (بلا تواريخ) تُعرض
+          // للمستخدم في الأعلى بدل أن تُدفن في السجل — الرقم تراكمي ولا
+          // يمكن توزيعه على أيام.
+          if (_openingIssues.isNotEmpty) ...[
+            _OpeningAuditBanner(issues: _openingIssues),
+            const SizedBox(height: 16),
+          ],
           // بطاقات KPIs — الأولوية للمؤشرات الصحية (إنتاج/نفوق/علف)
           Wrap(
             spacing: 16,
@@ -572,16 +608,34 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
               ),
               _ActionCard(
                 title: 'طلبات موافقة معلقة',
-                value: '$_pendingApprovals',
-                subtitle: _pendingApprovals > 0
-                    ? 'اضغط للمراجعة الآن'
-                    : 'لا توجد طلبات',
-                icon: Icons.approval,
-                color: _pendingApprovals > 0
-                    ? AppStatusColors.danger(context)
-                    : AppStatusColors.success(context),
-                onTap: () =>
-                    ref.read(shellTabProvider.notifier).state = 6,
+                // ثلاث حالات صريحة بدل رقم واحد يخفي الفشل:
+                //   لا مزرعة محددة / تعذّر القراءة / العدد الفعلي
+                value: _approvalsNoFarm || _approvalsFailed
+                    ? '—'
+                    : '$_pendingApprovals',
+                subtitle: _approvalsNoFarm
+                    ? 'لا توجد مزرعة محددة'
+                    : (_approvalsFailed
+                        ? 'تعذّر قراءة الطلبات'
+                        : (_pendingApprovals > 0
+                            ? 'اضغط للمراجعة الآن'
+                            : 'لا توجد طلبات')),
+                icon: _approvalsNoFarm
+                    ? Icons.agriculture_outlined
+                    : (_approvalsFailed
+                        ? Icons.cloud_off
+                        : Icons.approval),
+                color: _approvalsNoFarm
+                    ? AppStatusColors.warning(context)
+                    : (_approvalsFailed
+                        ? AppStatusColors.danger(context)
+                        : (_pendingApprovals > 0
+                            ? AppStatusColors.danger(context)
+                            : AppStatusColors.success(context))),
+                // بلا مزرعة أو بلا قراءة: لا ننتقل إلى شاشة ستعرض «كل المزارع»
+                onTap: _approvalsNoFarm || _approvalsFailed
+                    ? null
+                    : () => ref.read(shellTabProvider.notifier).state = 6,
               ),
               _KpiCard(
                 title: 'متوسط المعدل (7 أيام)',
@@ -1210,7 +1264,8 @@ class _ActionCard extends StatelessWidget {
   final String subtitle;
   final IconData icon;
   final Color color;
-  final VoidCallback onTap;
+  /// null = البطاقة غير قابلة للنقر (حالة «لا مزرعة» أو «تعذّر القراءة»)
+  final VoidCallback? onTap;
 
   const _ActionCard({
     required this.title,
@@ -1483,6 +1538,69 @@ class _OpeningBalanceChip extends StatelessWidget {
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// شريط ملاحظات الأرصدة الافتتاحية — ظاهر دائماً ولا يُخفى في السجل.
+///
+/// الأرصدة المجمّعة (بلا تواريخ) تُحتسب ككتلة واحدة في التقارير التراكمية
+/// ولا تُوزَّع على أيام: أي توزيع تخمين. ومن ثمّ يعرض هذا الشريط السبب
+/// والمطلوب (تصحيح الرصيد من شاشة الأرصدة) بدل رقم يبدو متناقضاً.
+class _OpeningAuditBanner extends StatelessWidget {
+  final List<OpeningBalanceAuditIssue> issues;
+
+  const _OpeningAuditBanner({required this.issues});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasError = issues.any((i) => i.isError);
+    final color = hasError ? scheme.error : AppStatusColors.warning(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(hasError ? Icons.error_outline : Icons.warning_amber_outlined,
+                  size: 18, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'ملاحظات على الأرصدة الافتتاحية (${issues.length})',
+                  style: TextStyle(color: color, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final issue in issues)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '• ${issue.message}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            'الأرصدة المجمّعة تُحتسب كرقم تراكمي واحد ولا تُوزَّع على أيام.',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+          ),
         ],
       ),
     );

@@ -36,6 +36,21 @@ class EggProductionRepositoryImpl implements EggProductionRepository {
   }
 
   @override
+  Future<EggProductionModel?> getExactRecord({
+    required String farmId,
+    required String flockId,
+    required DateTime date,
+    int? sectionNo,
+  }) {
+    return _localDao.getExactRecord(
+      farmId: farmId,
+      flockId: flockId,
+      date: date,
+      sectionNo: sectionNo,
+    );
+  }
+
+  @override
   Future<void> syncPendingRecords() async {
     final pending = await _localDao.getPendingRecords();
     if (pending.isEmpty) return;
@@ -73,7 +88,10 @@ class EggProductionRepositoryImpl implements EggProductionRepository {
       await _remoteDatasource.delete(id);
     } catch (e) {
       debugPrint('madjana: egg delete remote offline: $e');
-      // سيتم مزامنتها لاحقاً
+      // سيتم مزامنتها لاحقاً — لكن المستخدم يجب أن يعرف أن الحذف لم يصل بعد.
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف سجل إنتاج البيض من الخادم', e),
+      );
     }
   }
 

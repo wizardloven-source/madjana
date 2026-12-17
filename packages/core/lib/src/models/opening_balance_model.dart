@@ -61,6 +61,24 @@ class OpeningBalanceModel {
   /// تفصيل العنابر (كُل عنبر: العدد الأولي + النفوق)
   final List<OpeningSectionModel> sections;
 
+  /// هل هذه الأرصدة **مُجمَّعة بلا تواريخ**؟
+  ///
+  /// معالج القطيع القديم يسأل «أدخل الإجمالي المتراكم منذ بدء الدورة حتى
+  /// الآن»، أي أن الرقم إجمالي واحد لا يعرف توزيعه على أيام. تفريقه على
+  /// منحنى زمني مُختلق يجعل تقارير الفترات كاذبة (بيض يظهر في أيام لم
+  /// يُنتج فيها). لذلك تُعلَّم هذه الأرصدة كمُجمَّعة، وتُحتسب:
+  ///   - كاملة في التقارير التراكمية (عمر الدورة).
+  ///   - **مستثناة** من تقارير الفترات المحدودة، مع تنبيه مراجعة ظاهر.
+  ///
+  /// الافتراضي `false` حتى تبقى الأرصدة القديمة والاختبارات كما هي.
+  final bool isAggregated;
+
+  /// تاريخ استحقاق الأرصدة المُجمَّعة (آخر يوم شمله الإجمالي)، إن عُرف.
+  ///
+  /// هذا **ليس** تاريخ توزيع: هو نهاية نافذة الإجمالي فقط، ويُستخدم لفحص
+  /// «هل يقع هذا الرصيد داخل نطاق التقرير المطلوب؟» بدل تفريقه على أيام.
+  final DateTime? asOfDate;
+
   const OpeningBalanceModel({
     required this.id,
     required this.farmId,
@@ -74,6 +92,8 @@ class OpeningBalanceModel {
     this.totalPayments = 0,
     this.totalRevenues = 0,
     this.sections = const [],
+    this.isAggregated = false,
+    this.asOfDate,
   });
 
   Map<String, dynamic> toJson() => {
@@ -89,6 +109,8 @@ class OpeningBalanceModel {
         'total_payments': totalPayments,
         'total_revenues': totalRevenues,
         'sections': sections.map((s) => s.toJson()).toList(),
+        'is_aggregated': isAggregated,
+        if (asOfDate != null) 'as_of_date': asOfDate!.toIso8601String(),
       };
 
   factory OpeningBalanceModel.fromJson(Map<String, dynamic> json) {
@@ -108,7 +130,25 @@ class OpeningBalanceModel {
           .map((e) => OpeningSectionModel.fromJson(
               Map<String, dynamic>.from(e as Map)))
           .toList(),
+      isAggregated: _asBool(json['is_aggregated']),
+      asOfDate: _asDate(json['as_of_date']),
     );
+  }
+
+  /// يقبل `true/false` من الخادم و`0/1` أو نصاً من SQLite والنسخ الاحتياطية.
+  static bool _asBool(Object? raw) {
+    if (raw == null) return false;
+    if (raw is bool) return raw;
+    if (raw is num) return raw != 0;
+    final text = raw.toString().trim().toLowerCase();
+    return text == '1' || text == 'true';
+  }
+
+  static DateTime? _asDate(Object? raw) {
+    if (raw == null) return null;
+    final text = raw.toString();
+    if (text.isEmpty) return null;
+    return DateTime.tryParse(text);
   }
 
   /// إجمالي النفوق عبر العنابر (للتحقق من تطابقه مع الكلي)
@@ -117,4 +157,34 @@ class OpeningBalanceModel {
 
   /// عدد الطيور الحالي المقدر = الأولي - النفوق الكلي
   int get currentBirds => initialBirds - mortalityCount;
+
+  /// نهاية نافذة الإجمالي: تاريخ الاستحقاق إن وُجد، وإلا تاريخ التجهيز.
+  DateTime get effectiveAsOf => asOfDate ?? createdAt;
+
+  /// مخزون البيض الافتتاحي الصافي (منتج − مُخرَّج)
+  int get netEggs => eggsProduced - eggsDispatched;
+
+  /// نسخة معدّلة تُستخدم عند ترحيل الأرصدة القديمة أو تصحيح علم التجميع.
+  OpeningBalanceModel copyWith({
+    bool? isAggregated,
+    DateTime? asOfDate,
+    bool clearAsOfDate = false,
+  }) {
+    return OpeningBalanceModel(
+      id: id,
+      farmId: farmId,
+      flockId: flockId,
+      createdAt: createdAt,
+      eggsProduced: eggsProduced,
+      eggsDispatched: eggsDispatched,
+      feedConsumedKg: feedConsumedKg,
+      initialBirds: initialBirds,
+      mortalityCount: mortalityCount,
+      totalPayments: totalPayments,
+      totalRevenues: totalRevenues,
+      sections: sections,
+      isAggregated: isAggregated ?? this.isAggregated,
+      asOfDate: clearAsOfDate ? null : (asOfDate ?? this.asOfDate),
+    );
+  }
 }

@@ -45,6 +45,9 @@ class PaymentRepositoryImpl implements PaymentRepository {
       } catch (e) {
         debugPrint('madjana: payment remote insert offline: $e');
         // Offline: queued for next sync
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('تسجيل الدفعة', e),
+        );
       }
     } else {
       final localPayment = payment.copyWith(updatedAt: now);
@@ -55,6 +58,9 @@ class PaymentRepositoryImpl implements PaymentRepository {
       } catch (e) {
         debugPrint('madjana: payment remote update offline: $e');
         // Offline: queued for next sync
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('تعديل الدفعة', e),
+        );
       }
     }
 
@@ -108,6 +114,9 @@ class PaymentRepositoryImpl implements PaymentRepository {
     } catch (e) {
       debugPrint('madjana: invoice update remote offline: $e');
       // Offline: التعديل محفوظ محلياً ومؤجّل في طابور المزامنة
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('تحديث الفاتورة', e),
+      );
     }
 
     // 3) إعادة حساب حالة الدفع للفاتورة بعد التعديل

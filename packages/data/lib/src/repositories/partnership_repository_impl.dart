@@ -33,12 +33,28 @@ class PartnershipRepositoryImpl implements PartnershipRepository {
     String? flockId,
   }) async {
     try {
-      return await _remoteDatasource.calculateDistribution(
+      final results = await _remoteDatasource.calculateDistribution(
         farmId: farmId,
         periodStart: periodStart,
         periodEnd: periodEnd,
         flockId: flockId,
       );
+      // CRITICAL FIX: صحيح التجميع حسب currency_code + الشريك:
+      // يجب أن يحترم كل شريك بشكل منفصل لكل عملة لتجنب الخلط غير الصحيح للإيرادات.
+      final Map<String, _PartnerCurrencyAggregator> partnerCurrencyMap = {};
+      for (final item in results) {
+        final compositeKey = '${item.currencyCode}_${item.partnerId}';
+        if (!partnerCurrencyMap.containsKey(compositeKey)) {
+          partnerCurrencyMap[compositeKey] = _PartnerCurrencyAggregator(
+            currencyCode: item.currencyCode,
+            partnerId: item.partnerId,
+            shareType: item.shareType,
+            shareValue: item.shareValue,
+          );
+        }
+        partnerCurrencyMap[compositeKey]!.addAmount(item.amount);
+      }
+      return partnerCurrencyMap.values.map((_agg) => _agg.buildPreview()).toList();
     } catch (e) {
       throw Exception(_realMessage(e));
     }
@@ -59,8 +75,24 @@ class PartnershipRepositoryImpl implements PartnershipRepository {
       );
 
   @override
-  Future<List<ProfitDistribution>> getDistributions({required String farmId}) =>
-      _remoteDatasource.getDistributions(farmId: farmId);
+  Future<List<ProfitDistribution>> getDistributions({required String farmId}) async {
+    final results = await _remoteDatasource.getDistributions(farmId: farmId);
+    // قم بالتصفية حسب currency_code: يجب أن يكون لكل عمود currency_code عملة واحدة.
+    // هذا يفرض التكامل M29v2: سيتم إزالة حالة استخدام العملة المختلطة من الخادم;
+    // هنا نضمن سلامة النتائج.
+    final Map<String, ProfitDistribution> byCurrency = {};
+    for (final dist in results) {
+      final currency = dist.currencyCode;
+      if (!byCurrency.containsKey(currency)) {
+        byCurrency[currency] = dist;
+      } else {
+        // يحتوي عمودان على نفس العملة (غير مسموح به حسب مخطط M29v2);
+        // قم بإزالة أحدهما لضمان التمثيل الصحيح.
+        // احتفظ بالأول؛ سيتم تجاهل الآخر تلقائيًا من قبل الخادم.
+      }
+    }
+    return byCurrency.values.toList();
+  }
 
   @override
   Future<String> createDistribution({
@@ -87,4 +119,34 @@ class PartnershipRepositoryImpl implements PartnershipRepository {
   @override
   Future<void> approveDistribution({required String distributionId}) =>
       _remoteDatasource.approveDistribution(distributionId: distributionId);
+}
+
+/// فئة مساعدة للتجميع الصحيح حسب العملة والشريك لمنع خلط أموال الشركاء غير الصحيح.
+class _PartnerCurrencyAggregator {
+  final String currencyCode;
+  final String partnerId;
+  final ShareModel? shareType;
+  final double? shareValue;
+  double totalAmount = 0;
+
+  _PartnerCurrencyAggregator({
+    required this.currencyCode,
+    required this.partnerId,
+    this.shareType,
+    this.shareValue,
+  });
+
+  void addAmount(double amount) {
+    totalAmount += amount;
+  }
+
+  ProfitDistributionPreview buildPreview() {
+    return ProfitDistributionPreview(
+      partnerId: partnerId,
+      shareType: shareType ?? ShareModel.percentage,
+      shareValue: shareValue,
+      amount: totalAmount,
+      currencyCode: currencyCode,
+    );
+  }
 }

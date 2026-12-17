@@ -201,6 +201,13 @@ class FeedDao {
         (e) => e.name == map['sync_status'],
         orElse: () => SyncStatus.pending,
       ),
+      // ═══ حالة المراجعة — قراءة فقط (تصل من الخادم عبر pull) ═══
+      reviewStatus: (map['review_status'] as String?) ?? 'pending',
+      reviewNote: map['review_note'] as String?,
+      reviewedAt: map['reviewed_at'] != null
+          ? DateTime.tryParse(map['reviewed_at'] as String)
+          : null,
+      reviewedBy: map['reviewed_by'] as String?,
       // ═══ C1 FIX: قراءة الإصدار من قاعدة البيانات ═══
       version: (map['version'] as int?) ?? 1,
     );

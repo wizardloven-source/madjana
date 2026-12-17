@@ -38,6 +38,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/db_harness.dart';
 import 'support/fake_supabase_api.dart';
 
+/// خطأ بشكل `PostgrestException` يكفي لتصنيفه كرفض خادم: يحمل `code`.
+/// لا نستورد حزمة supabase في الاختبار، والمصنّف يقرأ `code`/`message`
+/// ديناميكياً.
+class _RejectedException implements Exception {
+  _RejectedException(this.message, {this.code = 'P0001'});
+  final String message;
+  final String code;
+  @override
+  String toString() => 'PostgrestException(message: $message, code: $code)';
+}
+
 void main() {
   setUpAll(enableFfiDatabase);
 
@@ -414,6 +425,68 @@ void main() {
         () => r.adjustStock(itemId: 'missing', isInput: true, quantity: 1),
         throwsA(predicate((e) => '$e'.contains('غير موجود'))),
       );
+    });
+
+    // FIX-3: رفض الخادم كان يُبتلع ويُبلَّغ عنه كـ«حُفظ محلياً»، فيبقى
+    // الرصيد منقوصاً محلياً بلا خصم مقابل على الخادم — انحراف دائم.
+    test('adjustStock: رفض الخادم يتراجع محلياً ويرمي بالسبب', () async {
+      final r = repo();
+      final dao = InventoryDao();
+      await dao.saveItem(InventoryItemModel(
+        id: 'it-2',
+        farmId: 'farm-1',
+        name: 'علف',
+        unit: InventoryUnit.kg,
+        quantity: 50,
+        lowStockThreshold: 5,
+      ));
+
+      fake.onRpc = (name, params) {
+        if (name == 'apply_inventory_transaction') {
+          throw _RejectedException(
+            'الكمية المتوفرة (50.00) لا تكفي للصرف المطلوب (5)',
+          );
+        }
+        return null;
+      };
+
+      await expectLater(
+        () => r.adjustStock(itemId: 'it-2', isInput: false, quantity: 5),
+        throwsA(predicate((e) => '$e'.contains('لا تكفي'))),
+      );
+
+      // الرصيد المحلي عاد إلى 50 ولم تبق حركة يتيمة في الدفتر.
+      final after = await dao.getById('it-2');
+      expect(after!.quantity, 50);
+      final ledger = await dao.getTransactions('it-2');
+      expect(ledger, isEmpty);
+    });
+
+    test('adjustStock: انقطاع الشبكة يبقي الحفظ المحلي بلا رمي', () async {
+      final r = repo();
+      final dao = InventoryDao();
+      await dao.saveItem(InventoryItemModel(
+        id: 'it-3',
+        farmId: 'farm-1',
+        name: 'دواء',
+        unit: InventoryUnit.piece,
+        quantity: 10,
+        lowStockThreshold: 2,
+      ));
+
+      fake.onRpc = (name, params) {
+        if (name == 'apply_inventory_transaction') {
+          throw StateError('Offline: Supabase غير مهيأة — عملية محلية فقط');
+        }
+        return null;
+      };
+
+      final result =
+          await r.adjustStock(itemId: 'it-3', isInput: true, quantity: 5);
+      // الانقطاع ليس رفضاً: العملية تُحفظ محلياً وتُزامَن لاحقاً.
+      expect(result.quantity, 15);
+      expect((await dao.getById('it-3'))!.quantity, 15);
+      expect(await dao.getTransactions('it-3'), hasLength(1));
     });
   });
 

@@ -11,6 +11,26 @@ class FarmSelector extends ConsumerWidget {
 
   const FarmSelector({super.key, this.onChanged});
 
+  /// تبديل المدجنة مع إظهار النتيجة للمستخدم.
+  ///
+  /// `setActiveFarm` صار يُرجع `bool`؛ إهمال النتيجة (كما كان) يعني أن
+  /// المستخدم لا يرى الرفض أبداً ويكمل عمله على مدجنة لم تُقبل. لا نستدعي
+  /// `onChanged` عند الفشل كي لا تُعاد تحميلات على مدجنة لم تتغيّر.
+  Future<void> _apply(BuildContext context, WidgetRef ref, String id) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final ok = await ref.read(authProvider.notifier).setActiveFarm(id);
+    if (ok) {
+      onChanged?.call();
+      return;
+    }
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Text('تعذّر تبديل المدجنة: لست عضواً فيها أو رفضها الخادم'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -43,6 +63,13 @@ class FarmSelector extends ConsumerWidget {
         ? current.name
         : (current.id == user.farmId ? 'المدجنة النشطة' : 'مدجنة');
 
+    // قفل للعامل: العامل مرتبط بمدجنة واحدة بحكم العضوية، واختيار مدجنة
+    // أخرى له كان يُنتج سجلات تُرفض كلها من الخادم بـ`AUTHORIZATION_DENIED`.
+    // القفل هنا طبقة عرض؛ الطبقة الحاسمة في `AuthNotifier.setActiveFarm`
+    // التي تتحقّق من العضوية قبل النداء ومن تأكيد الخادم بعده.
+    final isLocked = user.role == UserRole.worker;
+    final canSwitch = !isLocked && effectiveFarms.length > 1;
+
     return Material(
       color: Colors.white.withValues(alpha: 0.92),
       borderRadius: BorderRadius.circular(12),
@@ -54,7 +81,10 @@ class FarmSelector extends ConsumerWidget {
             Icon(Icons.apartment_rounded,
                 size: 18, color: theme.colorScheme.primary),
             const SizedBox(width: 8),
-            if (effectiveFarms.length <= 1)
+            if (isLocked) Icon(Icons.lock_rounded,
+                size: 14, color: theme.colorScheme.outline),
+            if (isLocked) const SizedBox(width: 4),
+            if (!canSwitch)
               Flexible(
                 child: Text(
                   displayName,
@@ -96,8 +126,7 @@ class FarmSelector extends ConsumerWidget {
                   ],
                   onChanged: (id) {
                     if (id != null && id != current.id) {
-                      ref.read(authProvider.notifier).setActiveFarm(id);
-                      onChanged?.call();
+                      _apply(context, ref, id);
                     }
                   },
                 ),

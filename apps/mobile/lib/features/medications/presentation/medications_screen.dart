@@ -1,4 +1,6 @@
-﻿import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
 import '../../../core/design_tokens.dart';
@@ -6,6 +8,7 @@ import '../../../shared/widgets/date_picker_field.dart';
 import '../../../shared/widgets/modern_ui.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
+import '../../sync/providers/sync_provider.dart';
 import '../providers/medications_provider.dart';
 
 class MedicationsScreen extends ConsumerStatefulWidget {
@@ -98,6 +101,8 @@ class _MedicationsScreenState extends ConsumerState<MedicationsScreen> {
         _showSuccess('تم الحفظ بنجاح');
       }
       _clearFields();
+      // رفع فوري بعد الحفظ — بدونه يبقى السجل «في الانتظار» حتى 30 ثانية.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } else {
       _showError(result.error ?? 'فشل الحفظ');
     }

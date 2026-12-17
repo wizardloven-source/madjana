@@ -315,3 +315,13 @@ final notificationRepositoryProvider = Provider<NotificationRepository>(
     remoteDatasource: ref.watch(supabaseNotificationDatasourceProvider),
   ),
 );
+/// المزرعة المحددة حالياً في الواجهة (تُستخدم لتقييد الاستعلامات بالأسرة).
+final selectedFarmIdProvider = StateProvider<String?>((ref) => null);
+
+/// بيانات محاسبة القطيع لمزرعة معينة.
+final flockAccountingDataProviderProvider =
+    Provider.family<List<FlockModel>, String>((ref, farmId) => []);
+
+/// بيانات المخزون لمزرعة معينة.
+final farmInventoryProviderProvider =
+    Provider.family<List<InventoryItemModel>, String>((ref, farmId) => []);

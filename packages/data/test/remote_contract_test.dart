@@ -173,7 +173,7 @@ void main() {
       expect(fake.tables['customers']!.first['name'], 'جديد');
     });
 
-    test('getCustomers يجلب الزبائن دون مرشح مزرعة (RLS تحدد النطاق) ويفرز بالاسم',
+    test('getCustomers يقيّد بالمزرعة أو الزبائن العامّين ويفرز بالاسم',
         () async {
       fake.seed('customers', [
         {'id': 'c2', 'farm_id': 'farm-2', 'name': 'ب', 'phone': '2'},
@@ -183,8 +183,9 @@ void main() {
       final customers = await SupabaseDispatchDatasource(fake)
           .getCustomers('farm-1');
 
-      expect(customers.map((c) => c.id).toList(), ['c1', 'c2', 'c3']);
-      expect(fake.findCall('eq farm_id=farm-1'), isFalse);
+      // c2 لمزرعة أخرى وغير عام → مستبعَد
+      expect(customers.map((c) => c.id).toList(), ['c1', 'c3']);
+      expect(fake.findCall('or or=farm_id.eq.farm-1,is_global.eq.true'), isTrue);
       expect(fake.findCall('name asc=true'), isTrue);
     });
   });
@@ -301,7 +302,12 @@ void main() {
   });
 
   group('SupabaseInventoryDatasource — عقد المخزون', () {
-    test('insertTransaction يكتب الحركة ويحدّث الكمية', () async {
+    // FIX-3: كان الاختبار السابق يؤكد أن المصدر يُصدر
+    // `update inventory_items {quantity: …}` بعد الإدراج في الدفتر. هذه
+    // الكتابة لا يمكن أن تنجح على الإنتاج أبداً (`protect_inventory_quantity`
+    // يرفضها)، فالاختبار كان يُثبّت عيباً: دفتر حركات بلا تغيير رصيد.
+    // العقد الصحيح: نداء RPC ذرّي واحد، ولا كتابة مباشرة على `quantity`.
+    test('insertTransaction ينادي RPC ذرّي ولا يكتب الكمية مباشرة', () async {
       final ds = SupabaseInventoryDatasource(fake);
       await ds.insertTransaction(
         InventoryTransactionModel(
@@ -309,13 +315,52 @@ void main() {
           date: DateTime(2026, 8, 20),
           isInput: true,
           quantity: 5,
+          note: 'شراء علف',
         ),
-        newQuantity: 15,
       );
 
-      expect(fake.findCall('insert inventory_transactions '), isTrue);
-      final update = fake.calls.firstWhere((c) => c.startsWith('update inventory_items '));
-      expect(update.contains('eq id=item-1'), isTrue);
+      // نداء واحد إلى الدالة الذرّية بكل معاملاتها.
+      final rpcCall = fake.calls.firstWhere(
+        (c) => c.startsWith('rpc apply_inventory_transaction '),
+        orElse: () => '',
+      );
+      expect(rpcCall, isNotEmpty, reason: 'يجب أن ينادي الدالة الذرّية');
+      expect(rpcCall.contains('"p_item_id":"item-1"'), isTrue);
+      expect(rpcCall.contains('"p_is_input":true'), isTrue);
+      expect(rpcCall.contains('"p_quantity":5'), isTrue);
+      expect(rpcCall.contains('"p_note":"شراء علف"'), isTrue);
+
+      // ولا مسار قديم: لا إدراج مباشر ولا تحديث كمية.
+      expect(fake.findCall('insert inventory_transactions '), isFalse);
+      expect(
+        fake.calls.any((c) => c.startsWith('update inventory_items ')),
+        isFalse,
+        reason: 'الكمية تُحدَّث داخل الدالة فقط، لا من العميل',
+      );
+    });
+
+    test('insertTransaction لا يرسل رصيداً محسوباً محلياً', () async {
+      // الخادم يحسب الرصيد من القيمة المقيَّدة داخل معاملة. المرور بـ
+      // `newQuantity` كان يسمح للعميل بفرض رصيد محسوب من كاش محلي قديم
+      // فيدهس رصيداً أحدث (سباق تحديث). المعاملات المُرسلة هي الحركة فقط.
+      final ds = SupabaseInventoryDatasource(fake);
+      await ds.insertTransaction(
+        InventoryTransactionModel(
+          itemId: 'item-2',
+          date: DateTime(2026, 8, 21),
+          isInput: false,
+          quantity: 3,
+        ),
+      );
+
+      final rpcCall = fake.calls.firstWhere(
+        (c) => c.startsWith('rpc apply_inventory_transaction '),
+        orElse: () => '',
+      );
+      expect(rpcCall.contains('"p_quantity":3'), isTrue);
+      expect(rpcCall.contains('999'), isFalse);
+      expect(rpcCall.contains('newQuantity'), isFalse);
+      expect(rpcCall.contains('"p_is_input":false'), isTrue);
     });
 
     test('getItems يفرز بالاسم ويفلتر المزرعة', () async {

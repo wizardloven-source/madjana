@@ -1,4 +1,5 @@
 import 'package:core/core.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:uuid/uuid.dart';
 import '../local_database.dart';
 
@@ -218,6 +219,54 @@ class InventoryDao {
         'user_id': transaction.userId,
       },
     );
+  }
+
+  /// تراجع عن حركة أُدرجت محلياً ثم رفضها الخادم.
+  ///
+  /// يُستخدم في مسار الرفض فقط (FIX-3): الكمية رُجِّعت إلى قيمتها السابقة
+  /// عبر [restoreQuantity]، فيجب إزالة الحركة وصفّها من طابور المزامنة كي
+  /// لا يُرسَل INSERT لدَفتر لم يتغيّر رصيده على الخادم.
+  ///
+  /// لا يرمي: فشل التنظيف لا يجوز أن يحجب رسالة الرفض الأصلية.
+  Future<void> deleteTransaction(String transactionId) async {
+    try {
+      final db = await LocalDatabase.database;
+      await db.delete(
+        _transactionsTable,
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      await db.delete(
+        'sync_queue',
+        where: "table_name = ? AND record_id = ? AND status = 'pending'",
+        whereArgs: [_transactionsTable, transactionId],
+      );
+    } on Object catch (e) {
+      // تجاهل: الحركة المحلية بقيت، لكن رسالة الرفض ستظهر للمستخدم.
+      debugPrint('madjana: inventory txn rollback failed: $e');
+    }
+  }
+
+  /// يُرجع كمية صنف إلى قيمتها السابقة بلا تسجيل تغيير للمزامنة.
+  ///
+  /// يُستخدم للتراجع عن كتابة متفائلة رفضها الخادم (FIX-3). لا يجوز أن
+  /// يمرّ عبر [saveItem] لأن ذاك يُدرج UPDATE في `sync_queue`، فيُرسَل
+  /// للخادم رصيد قديم لا معنى له ويعود تحدياً لاحقاً.
+  ///
+  /// لا يرمي: التراجع أفضل جهد، وفشله لا يجوز أن يحجب رسالة الرفض.
+  Future<void> restoreQuantity(String itemId, double quantity) async {
+    try {
+      final db = await LocalDatabase.database;
+      await db.update(
+        _itemsTable,
+        {'quantity': quantity},
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+    } on Object catch (e) {
+      // تجاهل: الشاشة ستُعيد القراءة من الخادم عند أول مزامنة ناجحة.
+      debugPrint('madjana: inventory quantity restore failed: $e');
+    }
   }
 
   InventoryItemModel _fromMap(Map<String, dynamic> map) {

@@ -52,6 +52,9 @@ class FlockRepositoryImpl implements FlockRepository {
     } catch (e) {
       debugPrint('madjana: createFlock remote offline: $e');
       // غير متصل: بقي محلياً وسيُزامَن لاحقاً
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('إضافة القطيع', e),
+      );
     }
   }
 
@@ -82,6 +85,9 @@ class FlockRepositoryImpl implements FlockRepository {
     } catch (e) {
       debugPrint('madjana: updateFlock remote offline: $e');
       // غير متصل: بقي محلياً وسيُزامَن لاحقاً
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('تعديل القطيع', e),
+      );
     }
   }
 
@@ -93,6 +99,36 @@ class FlockRepositoryImpl implements FlockRepository {
     } catch (e) {
       debugPrint('madjana: endFlock remote offline: $e');
       // غير متصل: تحديث محلي فقط
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('إغلاق القطيع', e),
+      );
+    }
+  }
+
+  @override
+  Future<bool> validateFarmFlockOwnership({
+    required String farmId,
+    required String flockId,
+  }) async {
+    // معرّف فارغ يعني "بلا قطيع" وهو مسموح في بعض السجلات (مصروف عام).
+    if (flockId.isEmpty) return false;
+
+    // القراءة من الكاش المحلي أولاً: التحقق يجب أن ينجح بلا إنترنت أيضاً،
+    // وإلا تعطّل حفظ السجلات أوفلاين.
+    try {
+      final local = await _localDao.getById(flockId);
+      if (local != null) return local.farmId == farmId;
+    } catch (e) {
+      debugPrint('madjana: validateFarmFlockOwnership local: $e');
+    }
+
+    // غير موجود محلياً: نجرب الخادم قبل الحكم بالفشل.
+    try {
+      final remote = await _remoteDatasource.getFlocks(farmId);
+      return remote.any((f) => f.id == flockId);
+    } catch (e) {
+      debugPrint('madjana: validateFarmFlockOwnership remote: $e');
+      return false;
     }
   }
 }

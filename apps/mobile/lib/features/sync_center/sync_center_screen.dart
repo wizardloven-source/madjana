@@ -15,6 +15,9 @@ class SyncCenterScreen extends ConsumerStatefulWidget {
 }
 
 class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
+  /// يمنع الضغط المزدوج على «إعادة المحاولة» أثناء تنفيذها.
+  bool _retrying = false;
+
   @override
   Widget build(BuildContext context) {
     final syncState = ref.watch(syncProvider);
@@ -52,6 +55,13 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
               _buildStatsGrid(syncState),
               const SizedBox(height: 24),
 
+              // إجراء مُتاح عند وجود تعارضات أو فشل: بلا زرّ هنا يرى العامل
+              // رقماً في الشبكة ولا يملك أي فعل (لا شاشة تعارضات على الهاتف).
+              if (syncState.conflictCount > 0 || syncState.failedCount > 0) ...[
+                _buildRetryCard(syncState),
+                const SizedBox(height: 24),
+              ],
+
               // سجل المزامنة
               _buildSyncLog(history),
             ],
@@ -63,13 +73,23 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
 
   Widget _buildStatusCard(SyncState syncState) {
     final failed = syncState.failedCount > 0;
+    // التعارض يحتاج قراراً بشرياً، فهو أهم من «فشل» في ترتيب الأولوية: خطأ
+    // الشبكة يُصلَح بمحاولة أخرى، أما صراع الإصدار فلا يُصلَح بالانتظار.
+    final conflicted = syncState.conflictCount > 0;
     final pending = syncState.pendingCount > 0;
-    final statusColor = failed
+    // الألوان مطابقة لشبكة البطاقات أدناه: التعارض برتقالي (يحتاج قراراً)،
+    // الفشل أحمر. تناقض اللونين بين البطاقة والشبكة كان يجعل الرقم نفسه
+    // يبدو حالتين مختلفتين.
+    final statusColor = conflicted
         ? AppColors.warning
-        : (pending ? AppColors.info : AppColors.success);
-    final statusText = failed
-        ? 'توجد أخطاء'
-        : (pending ? 'قيد الانتظار' : 'محدث');
+        : (failed
+            ? AppColors.danger
+            : (pending ? AppColors.info : AppColors.success));
+    final statusText = conflicted
+        ? 'توجد تعارضات تحتاج تدخلك'
+        : (failed
+            ? 'توجد أخطاء'
+            : (pending ? 'قيد الانتظار' : 'محدث'));
 
     return Card(
       elevation: 4,
@@ -277,13 +297,17 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
   }
 
   Widget _buildStatsGrid(SyncState syncState) {
+    // أربع بطاقات في شبكة ٢×٢ بدل ثلاث في صفّ واحد: إضافة «تعارضات» كبطاقة
+    // رابعة في شبكة ثلاثية الأعمدة كانت ستترك صفّاً ثانياً فيه بطاقة يتيمة،
+    // وشبكة عمودين تحافظ على تناظر بصري وتُبقي `childAspectRatio` كما هو بلا
+    // احتمال تجاوز (overflow) على الشاشات الصغيرة.
     return GridView.count(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 3,
+      crossAxisCount: 2,
       mainAxisSpacing: 12,
       crossAxisSpacing: 12,
-      childAspectRatio: 1,
+      childAspectRatio: 1.35,
       children: [
         _buildStatItem(
           'قيد الانتظار',
@@ -302,6 +326,12 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
           syncState.failedCount,
           AppColors.danger,
           Icons.error,
+        ),
+        _buildStatItem(
+          'تعارضات',
+          syncState.conflictCount,
+          AppColors.warning,
+          Icons.sync_problem,
         ),
       ],
     );
@@ -336,6 +366,115 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
         ),
       ),
     );
+  }
+
+  /// إعادة إرسال السجلات العالقة (فاشلة + متعارضة) من الهاتف.
+  ///
+  /// شاشة التعارضات التفصيلية موجودة على سطح المكتب فقط، وعليها يعرض المدير
+  /// الحمولتين ويختار. أما العامل على الهاتف فلا يملك إلا فعلين: إعادة محاولة
+  /// واعية بعد أن يرى أن هناك تعارضاً، أو الانتظار. إعادة المحاولة هنا آمنة
+  /// لأنها إرسالٌ جديد للمحتوى المحلي وليس «تجاهل» — فإن كان سبب الرفض
+  /// إصداراً قديماً سيرفضه الخادم مرة أخرى ويبقى الصراع مسجّلاً بلا فقدان أي
+  /// بيانات، وإن كان السبب عارضاً (قطع شبكة، جلسة منتهية) فسينجح.
+  Widget _buildRetryCard(SyncState syncState) {
+    final hasConflict = syncState.conflictCount > 0;
+    final color = hasConflict ? AppColors.warning : AppColors.danger;
+
+    return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  hasConflict ? Icons.sync_problem : Icons.error_outline,
+                  color: color,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    hasConflict
+                        ? '${syncState.conflictCount} سجل بتعارض إصدار'
+                        : '${syncState.failedCount} سجل تعذّر رفعه',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              hasConflict
+                  ? 'سُجّل هذا السجل عندك بنسخة أقدم من نسخة الخادم. رقم الإصدار '
+                      'لا يُصلَح بالانتظار: أرسله الآن، فإن رُفض مرة أخرى يبقى '
+                      'لدى المدير على سطح المكتب لحلّه دون فقدان بياناتك.'
+                  : 'قد يكون السبب انقطاع شبكة أو انتهاء جلسة. أعد الإرسال '
+                      'بعد التأكد من الاتصال.',
+              style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _retrying ? null : _retryAll,
+              icon: Icon(
+                _retrying ? Icons.hourglass_empty : Icons.refresh,
+                size: 18,
+              ),
+              label: Text(_retrying ? 'جاري الإرسال...' : 'إعادة المحاولة الآن'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: color,
+                side: BorderSide(color: color),
+                minimumSize: const Size(double.infinity, 44),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _retryAll() async {
+    setState(() => _retrying = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final repo = ref.read(syncRepositoryProvider);
+      final requeued = await repo.retryAllFailed();
+      // إرسال فوري بعد إعادة الجدولة: بلا هذا يبقى السجل «معلّقاً» حتى دورة
+      // المزامنة التالية (٣٠ ثانية) فيظن المستخدم أن الزر لم يفعل شيئاً.
+      await ref.read(syncProvider.notifier).syncNow();
+      if (!mounted) return;
+      ref.invalidate(syncHistoryProvider);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            requeued > 0
+                ? 'أُعيد إرسال $requeued سجل — راجع العدّادات أعلاه'
+                : 'لا توجد سجلات عالقة لإعادة إرسالها',
+          ),
+          backgroundColor:
+              requeued > 0 ? AppColors.info : AppColors.success,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('تعذّر إعادة المحاولة: $e'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
   }
 
   Widget _buildSyncLog(AsyncValue<List<SyncHistoryEntry>> history) {

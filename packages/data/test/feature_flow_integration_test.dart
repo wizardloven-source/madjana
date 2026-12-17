@@ -172,6 +172,11 @@ FeedRepositoryImpl feedRepo() => FeedRepositoryImpl(
       remoteDatasource: SupabaseFeedDatasource(FakeSupabaseApi()),
     );
 
+FlockRepositoryImpl flockRepo() => FlockRepositoryImpl(
+      localDao: FlockDao(),
+      remoteDatasource: SupabaseFlockDatasource(FakeSupabaseApi()),
+    );
+
 void main() {
   setUpAll(enableFfiDatabase);
 
@@ -200,8 +205,19 @@ void main() {
   test('إنتاج البيض: إدخال → حفظ محلي → مزامنة → ظهور على جهاز ثانٍ',
       () async {
     final dbA = await device('egg_a');
+    await dbA.insert('flocks', {
+      'id': _flockId,
+      'farm_id': _farmId,
+      'breed': 'layer',
+      'start_date': '2026-01-01',
+      'initial_count': 1000,
+      'current_count': 990,
+    });
 
-    final save = await SaveEggProductionUseCase(eggRepo()).call(
+    final save = await SaveEggProductionUseCase(
+      repository: eggRepo(),
+      flockRepository: flockRepo(),
+    ).call(
       EggProductionModel(
         farmId: _farmId,
         flockId: _flockId,
@@ -311,7 +327,10 @@ void main() {
       () async {
     final dbA = await device('feed_consumption_a');
 
-    final save = await SaveFeedConsumptionUseCase(feedRepo()).call(
+    final save = await SaveFeedConsumptionUseCase(
+      repository: feedRepo(),
+      flockRepository: flockRepo(),
+    ).call(
       FeedConsumptionModel.fromBags(
         farmId: _farmId,
         date: date,

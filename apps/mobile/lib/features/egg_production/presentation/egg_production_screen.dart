@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -7,6 +7,7 @@ import '../../../shared/widgets/custom_numpad.dart';
 import '../../../shared/widgets/date_picker_field.dart';
 import '../../../shared/widgets/farm_selector.dart';
 import '../../../shared/widgets/modern_ui.dart';
+import '../../../shared/widgets/record_review_badge.dart';
 import '../../../shared/widgets/tray_stock_banner.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
@@ -157,6 +158,62 @@ class _EggProductionScreenState extends ConsumerState<EggProductionScreen> {
       return;
     }
 
+    // ═══ PHASE 3 (3c): تأكيدان قبل الحفظ — لا منع ═══
+    //
+    // (أ) فحص المعقولية: تحذير ويُسمح بالحفظ، لأن الرقم قد يكون صحيحاً فعلاً
+    //     (يوم جمع مزدوج، خطأ سابق يُصحّح). نفس صياغة `TrayStockBanner`
+    //     حتى يتعلّم العامل لغة واحدة.
+    final warning = _sanityWarning(flock?.currentCount ?? 0);
+    if (warning != null) {
+      final proceed = await _confirm(
+        'تحقّق من الأرقام',
+        '$warning\n\nسيُسمح بالحفظ ويُسجَّل الرقم كما هو.',
+        'الرقم صحيح، تابع',
+      );
+      if (!proceed) return;
+    }
+
+    // (ب) السجل نفسه موجود بالفعل لنفس (مدجنة + تاريخ + عنبر): الحفظ سيستبدل
+    //     قيمه ويُصدر إصداراً جديداً. الطريقة الوحيدة التي يجوز بها أن يحدث
+    //     هذا عن غير قصد هي إدخال ثانٍ في اليوم نفسه، فنسأل صراحةً.
+    //
+    //     ═══ PHASE 4 ═══
+    //     كان الفحص يقرأ `_todayRecords` المحمَّلة عند فتح الشاشة (سجلات اليوم
+    //     فقط)، فمن يُدخل **تاريخاً سابقاً** كان يستبدل سجلاً قائماً بلا تنبيه.
+    //     البديل الساذج (جلب كل التاريخ) يجعل شاشة يومية تقرأ جدولاً غير محدود
+    //     عند كل فتح. الحل: استعلام نقطي بسجل واحد عند الحفظ فقط — تكلفة ثابتة
+    //     مهما كبر التاريخ، ومطابقة تامة لِما سيفعله `EggProductionDao.insert`.
+    //
+    //     يستخدم الاستعلام المباشر لا `_todayRecords`، فحالة اليوم المشحونة عند
+    //     الفتح تبقى للعرض فقط. وإذا فشل الفحص لا نمنع الحفظ: Offline-first
+    //     يعني أن تعذّر التحقق ليس سبباً لإسقاط إدخال العامل.
+    final dateStr = _formatDateOnly(_selectedDate);
+    final sectionNo = needsSection ? _selectedSection : null;
+    final clash = await ref.read(eggProductionProvider.notifier).getExactRecord(
+          farmId: farmId,
+          flockId: _selectedFlockId!,
+          date: _selectedDate,
+          sectionNo: sectionNo,
+        );
+
+    if (!mounted) return;
+
+    if (clash != null) {
+      final previous = 'كراتين ${clash.cartons} · صحون ${clash.trays} · '
+          'منفردة ${clash.looseEggs}';
+      final nowValue = 'كراتين $_cartons · صحون $_trays · منفردة $_looseEggs';
+      // التاريخ يظهر في النص لأنه لم يعد «اليوم» بالضرورة: إدخال بتاريخ سابق
+      // يجب أن يقرأ صراحةً أي يوم سيُستبدل، وإلا بدا التنبيه عن اليوم الحالي.
+      final proceed = await _confirm(
+        'سجل هذا اليوم موجود',
+        'يوجد سجل لهذا القطيع في $dateStr بقيم:\n$previous\n\n'
+            'الحفظ سيستبدلها بـ:\n$nowValue\n\n'
+            'لن تُجمع الكميتان، ويُرفع إصدار السجل للمراجعة.',
+        'استبدال',
+      );
+      if (!proceed) return;
+    }
+
     final record = EggProductionModel(
       farmId: farmId,
       flockId: _selectedFlockId!,
@@ -236,6 +293,79 @@ class _EggProductionScreenState extends ConsumerState<EggProductionScreen> {
 
   void _showSuccess(String message) => AppSnack.success(context, message);
 
+  // ═══════════════════════════════════════════════════════════════════
+  // PHASE 3 (3c) — تأكيدان قبل الحفظ
+  //
+  // الشاشة كانت تحفظ أي رقم يُدخل بلا سؤال. في الميدان هذا يعني أن خطأ
+  // إصبع واحد (12 بدل 2 كرتونة) يصبح سجلاً يُبنى عليه تقرير، ثم يُكتشف
+  // بعد أسبوع. لا نمنع — لأن المنع يدفع العامل إلى تكييف الأرقام لينجح
+  // الحفظ، وهو أسوأ من رقم شاذّ معروف — بل نُظهر ما فهمناه ونطلب تأكيداً.
+  // ═══════════════════════════════════════════════════════════════════
+
+  /// فحص معقولية (3c-أ): يعيد نص التحذير، أو null إن كان الإدخال طبيعياً.
+  ///
+  /// الحدود مستعارة من `AppConstants` لا مكتوبة يدوياً، حتى لا تتباعد عن
+  /// قواعد التحويل التي يعرفها العامل: 30 بيضة = صحن، 12 صحناً = كرتون.
+  String? _sanityWarning(int flockCurrentCount) {
+    final issues = <String>[];
+
+    if (_trays >= AppConstants.traysPerCarton) {
+      issues.add(
+        'الصحون بلغت $_trays — ما يعادل كرتونة كاملة أو أكثر. '
+        'لكل كرتونة ${AppConstants.traysPerCarton} صحناً.',
+      );
+    }
+    if (_looseEggs >= AppConstants.eggsPerTray) {
+      issues.add(
+        'البيضات المنفردة بلغت $_looseEggs — ما يعادل صحناً كاملاً أو أكثر. '
+        'لكل صحن ${AppConstants.eggsPerTray} بيضة.',
+      );
+    }
+    if (flockCurrentCount > 0 && _totalEggs > flockCurrentCount) {
+      issues.add(
+        'الإجمالي $_totalEggs بيضة مقابل $flockCurrentCount طائراً في القطيع. '
+        'الطيور لا تبيض أكثر من بيضة في اليوم.',
+      );
+    }
+    if (_brokenEggs + _dirtyEggs > _totalEggs) {
+      issues.add(
+        'المكسور والأرضي (${_brokenEggs + _dirtyEggs}) أكثر من صافي الإنتاج '
+        '($_totalEggs).',
+      );
+    }
+
+    return issues.isEmpty ? null : issues.join('\n');
+  }
+
+  /// حوار تأكيد واحد يستخدمه الفحصان.
+  Future<bool> _confirm(
+    String title,
+    String message,
+    String confirmLabel,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('رجوع للتعديل'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  /// مفتاح تاريخ يومي (بلا وقت) للمقارنة بين نماذج اليوم والسجل المحفوظ.
+  static String _formatDateOnly(DateTime d) => d.toIso8601String().split('T').first;
+
 
   /// كلمة الوحدة العربية لعداد (كرتونة / صحن / بيضة ...) حسب قواعد اللغة
   String _unitWord(int count, String kind) {
@@ -279,6 +409,14 @@ class _EggProductionScreenState extends ConsumerState<EggProductionScreen> {
     final farmId = user?.farmId ?? '';
     final flocksAsync = ref.watch(flocksProvider(farmId));
     final flocks = flocksAsync.value ?? const <FlockModel>[];
+
+    // ═══ PHASE 3: نفس فحص `_save()` لكن مضمّناً في الشاشة ═══
+    // الحارس قبل الحفظ يبقى هو الفاصل الأخير؛ هذا عرض مبكّر ليُصحَّح الخطأ
+    // أثناء الكتابة لا بعد نافذة منبثقة. النص يقول صراحةً إن الحفظ مسموح،
+    // لأن التحذير الذي يُقرأ كحظر يدفع العامل إلى تزييف الرقم (المراجعة §2.5).
+    final selectedFlock =
+        flocks.where((f) => f.id == _selectedFlockId).firstOrNull;
+    final sanityWarning = _sanityWarning(selectedFlock?.currentCount ?? 0);
 
     return Scaffold(
       appBar: AppBar(title: const Text('إدخال البيض')),
@@ -431,6 +569,41 @@ class _EggProductionScreenState extends ConsumerState<EggProductionScreen> {
             TrayStockBanner(pendingEggs: _totalEggs, consumeFilled: false),
             const SizedBox(height: 16),
 
+            // ═══ PHASE 3: تحذير منطقي مضمّن — يُقنع ولا يمنع ═══
+            // نفس بنية رسالة مخزون الصحون في `tray_stock_banner.dart`، لأن
+            // العامل رآها مراراً فعرف معناها: تنبيه لا حظر.
+            if (sanityWarning != null) ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Color(AppConstants.colorWarning).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      size: 16,
+                      color: AppColors.warning,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '$sanityWarning\n'
+                        'سيُسمح بالحفظ ويُسجَّل الرقم كما هو.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+
             _buildNumberField(
               label: 'بيض مكسور',
               value: _brokenEggs,
@@ -564,6 +737,12 @@ class _EggProductionScreenState extends ConsumerState<EggProductionScreen> {
                                   fontSize: 12,
                                   color: Colors.grey.shade600,
                                 ),
+                              ),
+                              const SizedBox(height: 6),
+                              // حالة المراجعة من الخادم (قراءة فقط)
+                              RecordReviewBadge(
+                                status: record.reviewStatus,
+                                note: record.reviewNote,
                               ),
                             ],
                           ),

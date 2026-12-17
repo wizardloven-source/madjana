@@ -26,6 +26,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   int _birds = 0;
   double _feedStock = 0;
   bool _loading = true;
+
+  /// نصّ سبب فشل آخر تحميل، أو null عند النجاح. (م4)
+  ///
+  /// قبل م4 كان `_load()` بلا `try`: أي استثناء من `Future.wait` يهرب من
+  /// الدالة ويترك `_loading == true` للأبد، فيرى المستخدم دائرة تحميل لا
+  /// تنتهي بلا رسالة ولا زر تصدير. الآن يُطفأ التحميل وتُعرض البانر.
+  String? _loadError;
+
   DateTime _fromDate = DateTime.now().subtract(const Duration(days: 30));
   DateTime _toDate = DateTime.now();
   ReportMode _mode = ReportMode.period;
@@ -39,53 +47,66 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     final eggRepo = ref.read(eggProductionRepositoryProvider);
     final mortRepo = ref.read(mortalityRepositoryProvider);
     final feedRepo = ref.read(feedRepositoryProvider);
     final paymentRepo = ref.read(paymentRepositoryProvider);
 
-    final results = await Future.wait([
-      eggRepo.getAllRecords(
-        farmId: _farmId,
-        fromDate: _fromDate,
-        toDate: _toDate,
-      ),
-      mortRepo.getAllRecords(
-        farmId: _farmId,
-        fromDate: _fromDate,
-        toDate: _toDate,
-      ),
-      feedRepo.getAllConsumption(
-        farmId: _farmId,
-        fromDate: _fromDate,
-        toDate: _toDate,
-      ),
-      paymentRepo.getAll(
-        farmId: _farmId,
-        fromDate: _fromDate,
-        toDate: _toDate,
-      ),
-      ref.read(flockRepositoryProvider).getFlocks(_farmId, includeEnded: true),
-      feedRepo.getCurrentFeedStock(_farmId),
-      ref.read(openingBalanceRepositoryProvider).getForFarm(_farmId),
-    ]);
+    try {
+      final results = await Future.wait([
+        eggRepo.getAllRecords(
+          farmId: _farmId,
+          fromDate: _fromDate,
+          toDate: _toDate,
+        ),
+        mortRepo.getAllRecords(
+          farmId: _farmId,
+          fromDate: _fromDate,
+          toDate: _toDate,
+        ),
+        feedRepo.getAllConsumption(
+          farmId: _farmId,
+          fromDate: _fromDate,
+          toDate: _toDate,
+        ),
+        paymentRepo.getAll(
+          farmId: _farmId,
+          fromDate: _fromDate,
+          toDate: _toDate,
+        ),
+        ref.read(flockRepositoryProvider).getFlocks(_farmId, includeEnded: true),
+        feedRepo.getCurrentFeedStock(_farmId),
+        ref.read(openingBalanceRepositoryProvider).getForFarm(_farmId),
+      ]);
 
-    final flocks = results[4] as List<FlockModel>;
-    if (!mounted) return;
-    setState(() {
-      _eggs = results[0] as List<EggProductionModel>;
-      _mortality = results[1] as List<MortalityModel>;
-      _consumption = results[2] as List<FeedConsumptionModel>;
-      _payments = results[3] as List<PaymentModel>;
-      _flocks = flocks;
-      _birds = flocks
-          .where((f) => f.status == FlockStatus.active)
-          .fold<int>(0, (s, f) => s + f.currentCount);
-      _feedStock = results[5] as double;
-      _openingBalances = (results[6] as List<OpeningBalanceModel>? ?? const []);
-      _loading = false;
-    });
+      final flocks = results[4] as List<FlockModel>;
+      if (!mounted) return;
+      setState(() {
+        _eggs = results[0] as List<EggProductionModel>;
+        _mortality = results[1] as List<MortalityModel>;
+        _consumption = results[2] as List<FeedConsumptionModel>;
+        _payments = results[3] as List<PaymentModel>;
+        _flocks = flocks;
+        _birds = flocks
+            .where((f) => f.status == FlockStatus.active)
+            .fold<int>(0, (s, f) => s + f.currentCount);
+        _feedStock = results[5] as double;
+        _openingBalances =
+            (results[6] as List<OpeningBalanceModel>? ?? const []);
+        _loading = false;
+      });
+    } catch (e) {
+      debugPrint('madjana: reports load failed: $e');
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   @override
@@ -118,22 +139,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
     // الأرصدة الافتتاحية للقطعان القديمة (تُضاف إلى المجاميع في وضع
     // «تراكمي» فقط؛ وضع «فترة» يعرض نشاط النطاق وحده — م11).
-    final cumulative = _mode == ReportMode.cumulative;
-    final openingEggs = cumulative
-        ? _openingBalances.fold<int>(0, (s, b) => s + b.eggsProduced)
-        : 0;
-    final openingFeed = cumulative
-        ? _openingBalances.fold<double>(0, (s, b) => s + b.feedConsumedKg)
-        : 0.0;
-    final openingMortality = cumulative
-        ? _openingBalances.fold<int>(0, (s, b) => s + b.mortalityCount)
-        : 0;
-    final openingRevenues = cumulative
-        ? _openingBalances.fold<double>(0, (s, b) => s + b.totalRevenues)
-        : 0.0;
-    final openingPayments = cumulative
-        ? _openingBalances.fold<double>(0, (s, b) => s + b.totalPayments)
-        : 0.0;
+    // م4: الجمع من نقطة واحدة (`OpeningBalanceTotals`) لا بـ`fold` مكرر هنا.
+    final openingTotals = OpeningBalanceTotals.sum(_openingBalances, mode: _mode);
+    final openingEggs = openingTotals.eggsProduced;
+    final openingFeed = openingTotals.feedConsumedKg;
+    final openingMortality = openingTotals.mortalityCount;
+    final openingRevenues = openingTotals.totalRevenues;
+    final openingPayments = openingTotals.totalPayments;
 
     final grandEggs = totalEggs + openingEggs;
     final grandMortality = totalMortality + openingMortality;
@@ -274,6 +286,68 @@ final mortDailyRate = FarmAnalytics.dailyMortalityRate(
             ],
           ),
           const SizedBox(height: 16),
+          // م4: فشل التحميل يُعرض صريحاً مع زر إعادة محاولة، بدل دائرة
+          // تحميل أبدية أو أرقام صفرية تُقرأ كأنها الحقيقة.
+          if (_loadError != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.red.withValues(alpha: 0.08),
+                  border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded,
+                        color: Colors.red, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'تعذّر تحميل بيانات التقرير.\n$_loadError',
+                        style: const TextStyle(fontSize: 13, height: 1.5),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _load,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('إعادة المحاولة'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          // م4: تنبيه ظاهر لوجود أرصدة مجمّعة بلا تواريخ — تُحتسب كرقم
+          // تراكمي واحد ولا تُوزَّع، ولا تدخل تقارير الفترات.
+          if (openingTotals.hasAggregated || openingTotals.excludedForPeriod)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.10),
+                  border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline, color: Colors.orange, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        openingTotals.excludedForPeriod
+                            ? 'أرصدة التجهيز غير محتسبة في وضع «فترة» — '
+                                'حوِّل إلى «تراكمي» لتشملها.'
+                            : 'تنبيه: أرصدة القطيع القديم إجمالية بلا تواريخ — '
+                                'تُحتسب تراكمياً ولا تُوزَّع على أيام.',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())

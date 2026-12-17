@@ -93,6 +93,7 @@ ProfitDistribution _draft({ProfitDistributionStatus? status}) =>
       netProfit: 1500,
       reserveAmount: 0,
       distributableProfit: 1500,
+      currencyCode: 'USD',
     );
 
 class _FakePartnershipRepository implements PartnershipRepository {
@@ -156,6 +157,13 @@ class _FakeFlockRepository implements FlockRepository {
   @override
   Future<List<FlockModel>> getFlocks(String farmId, {bool includeEnded = false}) async =>
       const [];
+
+  @override
+  Future<bool> validateFarmFlockOwnership({
+    required String farmId,
+    required String flockId,
+  }) async =>
+      true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

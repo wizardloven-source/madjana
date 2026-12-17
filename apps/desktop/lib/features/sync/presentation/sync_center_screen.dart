@@ -25,6 +25,8 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
   int _pending = 0;
   int _synced = 0;
   int _failed = 0;
+  /// تعارضات الإصدار المعلّقة — تحتاج تدخلاً بشرياً، لا إعادة محاولة عمياء.
+  int _conflicts = 0;
 
   String get _farmId => ref.read(authProvider).currentUser?.farmId ?? '';
 
@@ -45,6 +47,7 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
         _pending = 0;
         _synced = 0;
         _failed = 0;
+        _conflicts = 0;
       });
       return;
     }
@@ -54,6 +57,7 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
         repo.getPendingCount(),
         repo.getSyncedCount(),
         repo.getFailedCount(),
+        repo.getConflictCount(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -61,6 +65,7 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
         _pending = results[1] as int;
         _synced = results[2] as int;
         _failed = results[3] as int;
+        _conflicts = results[4] as int;
         _loading = false;
       });
     } catch (e) {
@@ -114,7 +119,8 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
     final count = await repo.retryAllFailed();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('تمت إعادة محاولة $count عملية فاشلة')),
+      // النص محايد لأن العدد يشمل الفاشلة والمتعارضة معاً.
+      SnackBar(content: Text('أُعيد إرسال $count عملية (فاشلة أو متعارضة)')),
     );
     await _syncNow();
   }
@@ -124,12 +130,20 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
     // إعادة تحميل قائمة المزامنة عند وصول بيانات جديدة من أجهزة أخرى
     ref.listen(dataRefreshTickProvider, (_, _) => _load());
     final theme = Theme.of(context);
-    final statusColor = _failed > 0
-        ? theme.colorScheme.error
-        : (_pending > 0 ? AppStatusColors.warning(context) : AppStatusColors.success(context));
-    final statusText = _failed > 0
-        ? '$_failed عملية فاشلة تحتاج إعادة محاولة'
-        : (_pending > 0 ? '$_pending عملية قيد الانتظار' : 'المزامنة محدثة');
+    // التعارض يتقدّم على الفشل في ترتيب الأولوية: الفشل العابر يُصلَح
+    // بمحاولة أخرى، أما صراع الإصدار فلا يُصلَح إلا بقرار من المستخدم.
+    final statusColor = _conflicts > 0
+        ? AppStatusColors.warning(context)
+        : (_failed > 0
+            ? theme.colorScheme.error
+            : (_pending > 0
+                ? AppStatusColors.warning(context)
+                : AppStatusColors.success(context)));
+    final statusText = _conflicts > 0
+        ? '$_conflicts تعارض إصدار يحتاج قرارك'
+        : (_failed > 0
+            ? '$_failed عملية فاشلة تحتاج إعادة محاولة'
+            : (_pending > 0 ? '$_pending عملية قيد الانتظار' : 'المزامنة محدثة'));
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -151,7 +165,10 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
                 label: Text(_syncing ? 'جاري المزامنة...' : 'مزامنة الآن'),
               ),
               const SizedBox(width: 8),
-              if (_failed > 0)
+              // `retryAllFailed()` يُعيد جدولة الفاشلة **والمتعارضة** معاً، فيجب
+              // أن يظهر الزرّ في الحالتين؛ وإلا بقي التعارض بلا أي فعل ممكن من
+              // هذه الشاشة لمن لا يفتح شاشة التعارضات.
+              if (_failed > 0 || _conflicts > 0)
                 FilledButton.icon(
                   onPressed: _syncing ? null : _retryFailed,
                   style: FilledButton.styleFrom(
@@ -159,12 +176,21 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
                     foregroundColor: theme.colorScheme.onError,
                   ),
                   icon: const Icon(Icons.refresh_rounded),
-                  label: Text('إعادة المحاولة ($_failed)'),
+                  label: Text(
+                    _failed > 0
+                        ? 'إعادة المحاولة ($_failed)'
+                        : 'إعادة إرسال التعارضات ($_conflicts)',
+                  ),
                 ),
               const SizedBox(width: 8),
               IconButton(
                 tooltip: 'تعارضات المزامنة',
-                icon: const Icon(Icons.sync_problem_rounded),
+                icon: Badge(
+                  isLabelVisible: _conflicts > 0,
+                  label: Text('$_conflicts'),
+                  backgroundColor: AppStatusColors.warning(context),
+                  child: const Icon(Icons.sync_problem_rounded),
+                ),
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -194,10 +220,19 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(statusColor == const Color(0xFF000000)
-                      ? Icons.cloud_done
-                      : Icons.cloud_done,
-                      color: statusColor, size: 40),
+                  // الأيقونة تتبع الحالة: السحابة المكتملة مع تعارض أو فشل
+                  // تُقرأ كأن كل شيء سليم، وهي عكس رسالة النص تماماً.
+                  Icon(
+                    _conflicts > 0
+                        ? Icons.sync_problem
+                        : (_failed > 0
+                            ? Icons.cloud_off
+                            : (_pending > 0
+                                ? Icons.cloud_upload
+                                : Icons.cloud_done)),
+                    color: statusColor,
+                    size: 40,
+                  ),
                   const SizedBox(width: 16),
                   Expanded(
                     child: Column(
@@ -223,6 +258,14 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
                   _StatChip(label: 'تمت المزامنة', value: '$_synced', color: AppStatusColors.success(context)),
                   const SizedBox(width: 8),
                   _StatChip(label: 'فاشلة', value: '$_failed', color: theme.colorScheme.error),
+                  if (_conflicts > 0) ...[
+                    const SizedBox(width: 8),
+                    _StatChip(
+                      label: 'تعارضات',
+                      value: '$_conflicts',
+                      color: AppStatusColors.warning(context),
+                    ),
+                  ],
                 ],
               ),
             ),

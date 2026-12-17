@@ -1,4 +1,5 @@
 import 'package:core/core.dart';
+import 'package:core/src/models/domain_failure.dart';
 
 /// حالة استخدام: حفظ سجل إنتاج البيض
 ///
@@ -6,10 +7,15 @@ import 'package:core/core.dart';
 /// 1. التاريخ ≤ اليوم (لا يسمح بالمستقبل)
 /// 2. الإجمالي > 0
 /// 3. مكسور + أرضي ≤ الإجمالي
+/// 4. عدم تطابق المزرعة-القطيع
 class SaveEggProductionUseCase {
   final EggProductionRepository repository;
+  final FlockRepository flockRepository;
 
-  const SaveEggProductionUseCase(this.repository);
+  const SaveEggProductionUseCase({
+    required this.repository,
+    required this.flockRepository,
+  });
 
   Future<SaveEggProductionResult> call(EggProductionModel record) async {
     // التحقق من التاريخ
@@ -26,6 +32,21 @@ class SaveEggProductionUseCase {
     if (record.brokenEggs + record.dirtyEggs > record.totalEggs) {
       return SaveEggProductionResult.failure(
         'مجموع البيض المكسور والأرضي أكبر من الإجمالي',
+      );
+    }
+
+    // التحقق من عدم تطابق المزرعة-القطيع
+    final flockId = record.flockId;
+    final isValidFlock = await flockRepository.validateFarmFlockOwnership(
+      farmId: record.farmId,
+      flockId: flockId,
+    );
+    if (!isValidFlock) {
+      return SaveEggProductionResult.failure(
+        FarmFlockMismatchFailure(
+          farmId: record.farmId,
+          flockId: flockId,
+        ).message,
       );
     }
 

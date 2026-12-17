@@ -1,14 +1,19 @@
 import 'dart:async';
 
+import 'package:core/core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/providers.dart';
 import '../../../core/shell_state.dart';
+import '../../auth/providers/auth_provider.dart';
 
-/// شاشة طلبات الموافقة:
-/// - العامل عندما يحاول تخريج كمية أكبر من المخزون يرسل طلباً
-/// - المدير يعتمد أو يرفض الطلب من هنا
+/// شاشة طلبات الموافقة (approvals):
+/// - العامل عندما يحاول تخريج كمية أكبر من المخزون يرسل طلباً من الموبايل
+/// - الطلب يُحفظ محلياً في جهازه ثم يُرفع إلى `dispatch_requests` عبر المزامنة
+/// - المدير هنا يقرأ من **قاعدة البيانات المحلية** (بعد السحب) لا من Supabase
+///   مباشرة، فيعمل الاعتماد حتى مع انقطاع الشبكة، ويُسجَّل القرار في
+///   `sync_queue` ليُرفع في الدورة التالية.
 class ApprovalsScreen extends ConsumerStatefulWidget {
   const ApprovalsScreen({super.key});
 
@@ -18,18 +23,25 @@ class ApprovalsScreen extends ConsumerStatefulWidget {
 
 class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
   bool _loading = true;
-  List<Map<String, dynamic>> _requests = [];
+  bool _syncing = false;
+  List<DispatchRequestModel> _requests = const [];
   bool _showAll = false;
   Timer? _autoRefresh;
+
+  /// لم تُقرأ الطلبات لغياب مزرعة محددة (حالة إعداد، لا عطل).
+  bool _noFarm = false;
+
+  /// فشلت قراءة الطلبات رغم وجود مزرعة (حالة عطل).
+  bool _readFailed = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
-    // تحديث تلقائي كل 30 ثانية لالتقاط طلبات العمال الجديدة
+    _load(sync: true);
+    // سحب دوري لالتقاط طلبات العمال الجديدة من الأجهزة الأخرى
     _autoRefresh = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => _load(silent: true),
+      (_) => _load(silent: true, sync: true),
     );
   }
 
@@ -39,68 +51,126 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
     super.dispose();
   }
 
-  Future<void> _load({bool silent = false}) async {
+  /// المزرعة النشطة: من الجلسة أولاً، ثم بيانات المستخدم في Supabase
+  String _resolveFarmId() {
+    final fromSession = ref.read(authProvider).currentUser?.farmId ?? '';
+    if (fromSession.isNotEmpty) return fromSession;
+    try {
+      return ref
+              .read(supabaseClientProvider)
+              .auth
+              .currentUser
+              ?.userMetadata?['farm_id']
+              ?.toString() ??
+          '';
+    } catch (e) {
+      debugPrint('madjana: approvals farm id skipped: $e');
+      return '';
+    }
+  }
+
+  /// معرّف المدير الذي يتخذ القرار (يُكتب في `decided_by`)
+  String? _currentUserId() {
+    final uid = ref.read(authProvider).currentUser?.uid;
+    if (uid != null && uid.isNotEmpty) return uid;
+    try {
+      return ref.read(supabaseClientProvider).auth.currentUser?.id;
+    } catch (e) {
+      debugPrint('madjana: approvals user id skipped: $e');
+      return null;
+    }
+  }
+
+  Future<void> _load({bool silent = false, bool sync = false}) async {
     if (!mounted) return;
     if (!silent) setState(() => _loading = true);
 
-    try {
-      final supabase = ref.read(supabaseClientProvider);
-      final farmId =
-          supabase.auth.currentUser?.userMetadata?['farm_id']?.toString() ??
-              '';
+    final farmId = _resolveFarmId();
+    final hasFarm = farmId.trim().isNotEmpty;
 
-      var query = supabase.from('dispatch_requests').select();
-
-      if (!_showAll) {
-        query = query.eq('status', 'pending');
+    // سحب + رفع قبل القراءة: يجلب طلبات بقية الأجهزة ويرفع قرارات معلّقة
+    if (sync && hasFarm) {
+      try {
+        if (mounted) setState(() => _syncing = true);
+        await ref.read(syncRepositoryProvider).syncNow(farmId);
+      } catch (e) {
+        // المزامنة قد تفشل بلا شبكة — القراءة المحلية أدناه تبقى صالحة
+        debugPrint('madjana: approvals sync skipped: $e');
+      } finally {
+        if (mounted) setState(() => _syncing = false);
       }
-      if (farmId.isNotEmpty) {
-        query = query.eq('farm_id', farmId);
-      }
-
-      final rows = await query.order('created_at', ascending: false).limit(200);
-      _requests = ((rows as List).cast<Map<String, dynamic>>())
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-    } catch (e) {
-      debugPrint('madjana: approvals load skipped: $e');
-      _requests = [];
     }
 
-    // تحديث شارة العدّاد في شريط التنقل (دائماً بعدّاد المعلقة)
+    // عزل المزرعة إلزامي: `farmId == null` تعني «كل المزارع» في الـ DAO،
+    // فتمريرها عند غياب المزرعة كان يخلط طلبات مزارع لا تخص هذا المدير.
+    if (!hasFarm) {
+      _noFarm = true;
+      _readFailed = false;
+      _requests = const [];
+      ref.read(pendingApprovalsProvider.notifier).state = 0;
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    _noFarm = false;
+
     try {
-      var countQuery = ref
-          .read(supabaseClientProvider)
-          .from('dispatch_requests')
-          .select('id')
-          .eq('status', 'pending');
-      final farmId = ref
-          .read(supabaseClientProvider)
-          .auth
-          .currentUser
-          ?.userMetadata?['farm_id']
-          ?.toString();
-      if (farmId != null && farmId.isNotEmpty) {
-        countQuery = countQuery.eq('farm_id', farmId);
-      }
-      final pendingRows = await countQuery;
-      ref.read(pendingApprovalsProvider.notifier).state =
-          (pendingRows as List).length;
-    } catch (e) { debugPrint('madjana: pending count skipped: $e'); }
+      final dao = ref.read(dispatchRequestDaoProvider);
+      final rows = await dao.getAll(farmId: farmId);
+      _requests = _showAll
+          ? rows
+          : rows.where((r) => r.isPending).toList(growable: false);
+      _readFailed = false;
+    } catch (e) {
+      // لا نُفرغ القائمة القديمة ولا نُصفّر العدّاد: نعلن الفشل صراحةً
+      debugPrint('madjana: approvals read failed: $e');
+      _readFailed = true;
+    }
+
+    // شارة العدّاد في شريط التنقل (دائماً بعدّاد المعلقة)
+    try {
+      final pending = await ref
+          .read(dispatchRequestDaoProvider)
+          .countPending(farmId: farmId);
+      ref.read(pendingApprovalsProvider.notifier).state = pending;
+    } catch (e) {
+      debugPrint('madjana: pending count skipped: $e');
+      _readFailed = true;
+    }
 
     if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _decide(Map<String, dynamic> request, String status) async {
+  Future<void> _decide(DispatchRequestModel request, String status) async {
+    final id = request.id;
+    if (id == null) return;
+
     try {
-      await ref.read(supabaseClientProvider).from('dispatch_requests').update({
-        'status': status,
-        'decided_at': DateTime.now().toIso8601String(),
-      }).eq('id', request['id'] as String);
+      final dao = ref.read(dispatchRequestDaoProvider);
+      final decidedBy = _currentUserId();
+      final decidedAt = DateTime.now();
+
+      // 1) كتابة محلية + تسجيل العملية في sync_queue (status فقط في الحمولة)
+      await dao.decide(
+        id: id,
+        status: status,
+        decidedBy: decidedBy,
+        decidedAt: decidedAt,
+      );
+
+      // 2) محاولة دفع فورية — لا تُفشل القرار إن لم تتوفر الشبكة
+      final farmId = request.farmId.isNotEmpty ? request.farmId : _resolveFarmId();
+      if (farmId.isNotEmpty) {
+        try {
+          await ref.read(syncRepositoryProvider).syncNow(farmId);
+        } catch (e) {
+          debugPrint('madjana: approvals decision push skipped: $e');
+        }
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(status == 'approved'
+          content: Text(status == DispatchRequestModel.statusApproved
               ? 'تمت الموافقة — يمكن للعامل التخريج الآن'
               : 'تم رفض الطلب'),
         ));
@@ -117,9 +187,9 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
 
   Color _statusColor(String? status) {
     switch (status) {
-      case 'approved':
+      case DispatchRequestModel.statusApproved:
         return Colors.green.shade700;
-      case 'rejected':
+      case DispatchRequestModel.statusRejected:
         return Theme.of(context).colorScheme.error;
       default:
         return Colors.orange.shade800;
@@ -128,13 +198,73 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
 
   String _statusLabel(String? status) {
     switch (status) {
-      case 'approved':
+      case DispatchRequestModel.statusApproved:
         return 'معتمد';
-      case 'rejected':
+      case DispatchRequestModel.statusRejected:
         return 'مرفوض';
       default:
         return 'بانتظار المراجعة';
     }
+  }
+
+  /// حالة غير قابلة للعرض (لا مزرعة / فشل قراءة) — تُعلن صراحةً مع إمكانية
+  /// إعادة المحاولة، بدل شاشة فارغة توهم بأنه «لا توجد طلبات».
+  Widget _buildNotice(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String detail,
+    required Color color,
+    required VoidCallback onRetry,
+  }) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Card(
+          elevation: 0,
+          color: color.withValues(alpha: 0.06),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: color.withValues(alpha: 0.3)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 48, color: color),
+                const SizedBox(height: 12),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  detail,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('إعادة المحاولة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -144,8 +274,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
     }
 
     final dateFormat = DateFormat('yyyy/MM/dd HH:mm');
-    final pendingCount =
-        _requests.where((r) => r['status'] == 'pending').length;
+    final pendingCount = _requests.where((r) => r.isPending).length;
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -169,34 +298,65 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                 label: const Text('عرض الكل'),
                 selected: _showAll,
                 onSelected: (v) {
-                  _showAll = v;
+                  setState(() => _showAll = v);
                   _load();
                 },
               ),
               IconButton(
-                tooltip: 'تحديث',
-                icon: const Icon(Icons.refresh),
-                onPressed: _load,
+                tooltip: 'تحديث ومزامنة',
+                icon: _syncing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                onPressed: _syncing ? null : () => _load(sync: true),
               ),
             ],
           ),
           const SizedBox(height: 12),
 
           Expanded(
-            child: _requests.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.check_circle_outline,
-                            size: 56, color: Colors.grey[400]),
-                        const SizedBox(height: 12),
-                        Text(_showAll
-                            ? 'لا توجد طلبات'
-                            : 'لا توجد طلبات معلقة'),
-                      ],
-                    ),
+            // ثلاث حالات صريحة، ولا واحدة منها تُظهر «لا توجد طلبات» كذباً:
+            //   لا مزرعة / تعذّر القراءة / فارغ فعلاً
+            child: _noFarm
+                ? _buildNotice(
+                    context,
+                    icon: Icons.agriculture_outlined,
+                    title: 'لا توجد مزرعة محددة',
+                    detail:
+                        'هذا الحساب غير مرتبط بمزرعة، ولا يمكن عرض طلبات الموافقة '
+                        'قبل تحديد المزرعة. اختر المزرعة من إعدادات الحساب.',
+                    color: Theme.of(context).colorScheme.tertiary,
+                    onRetry: () => _load(sync: true),
                   )
+                : _readFailed
+                    ? _buildNotice(
+                        context,
+                        icon: Icons.cloud_off,
+                        title: 'تعذّر قراءة الطلبات',
+                        detail:
+                            'لم نتمكن من قراءة طلبات التخريج لهذه المزرعة. '
+                            'الطلبات المعروضة قد تكون ناقصة، والعدّاد غير محدَّث. '
+                            'تحقّق من الاتصال ثم أعد المحاولة.',
+                        color: Theme.of(context).colorScheme.error,
+                        onRetry: () => _load(sync: true),
+                      )
+                    : _requests.isEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.check_circle_outline,
+                                    size: 56, color: Colors.grey[400]),
+                                const SizedBox(height: 12),
+                                Text(_showAll
+                                    ? 'لا توجد طلبات'
+                                    : 'لا توجد طلبات معلقة'),
+                              ],
+                            ),
+                          )
                 : Card(
                     elevation: 2,
                     child: SingleChildScrollView(
@@ -213,29 +373,23 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                             DataColumn(label: Text('إجراء')),
                           ],
                           rows: _requests.map((request) {
-                            final totalEggs =
-                                (request['total_eggs'] as num?)?.toInt() ?? 0;
-                            final stockEggs =
-                                (request['stock_eggs'] as num?)?.toInt() ?? 0;
+                            final totalEggs = request.totalEggs;
+                            final stockEggs = request.stockEggs;
 
                             // عرض الفرق بإشارة صحيحة (مطلوب التخريج − المخزون وقت الطلب)
-                            String approvalDiff(int req, int stock) =>
-                                '${req - stock >= 0 ? '+' : ''}${req - stock}';
+                            final diff = totalEggs - stockEggs;
+                            final diffText = '${diff >= 0 ? '+' : ''}$diff';
 
                             return DataRow(
                               cells: [
-                                DataCell(Text(dateFormat.format(
-                                    DateTime.tryParse(
-                                            request['created_at']
-                                                    ?.toString() ??
-                                                '') ??
-                                        DateTime.now()))),
+                                DataCell(
+                                    Text(dateFormat.format(request.createdAt))),
                                 DataCell(Text('$totalEggs بيضة')),
                                 DataCell(Text('$stockEggs بيضة')),
                                 DataCell(Text(
-                                  approvalDiff(totalEggs, stockEggs),
+                                  diffText,
                                   style: TextStyle(
-                                    color: totalEggs - stockEggs < 0
+                                    color: diff < 0
                                         ? Theme.of(context).colorScheme.error
                                         : Colors.green,
                                     fontWeight: FontWeight.bold,
@@ -245,22 +399,21 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 10, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: _statusColor(request['status'])
+                                    color: _statusColor(request.status)
                                         .withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(20),
                                   ),
                                   child: Text(
-                                    _statusLabel(request['status']),
+                                    _statusLabel(request.status),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
-                                      color:
-                                          _statusColor(request['status']),
+                                      color: _statusColor(request.status),
                                     ),
                                   ),
                                 )),
                                 DataCell(
-                                  request['status'] == 'pending'
+                                  request.isPending
                                       ? Row(
                                           children: [
                                             FilledButton.icon(
@@ -271,8 +424,10 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                                               icon: const Icon(Icons.check,
                                                   size: 18),
                                               label: const Text('اعتماد'),
-                                              onPressed: () =>
-                                                  _decide(request, 'approved'),
+                                              onPressed: () => _decide(
+                                                  request,
+                                                  DispatchRequestModel
+                                                      .statusApproved),
                                             ),
                                             const SizedBox(width: 8),
                                             OutlinedButton.icon(
@@ -285,8 +440,10 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                                               icon: const Icon(Icons.close,
                                                   size: 18),
                                               label: const Text('رفض'),
-                                              onPressed: () =>
-                                                  _decide(request, 'rejected'),
+                                              onPressed: () => _decide(
+                                                  request,
+                                                  DispatchRequestModel
+                                                      .statusRejected),
                                             ),
                                           ],
                                         )

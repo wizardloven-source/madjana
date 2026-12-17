@@ -85,6 +85,9 @@ class MedicationsNotifier extends StateNotifier<bool> {
 final medicationsProvider = StateNotifierProvider<MedicationsNotifier, bool>((ref) {
   return MedicationsNotifier(
     repository: ref.watch(medicationRepositoryProvider),
-    saveUseCase: SaveMedicationUseCase(ref.watch(medicationRepositoryProvider)),
+    saveUseCase: SaveMedicationUseCase(
+      repository: ref.watch(medicationRepositoryProvider),
+      flockRepository: ref.watch(flockRepositoryProvider),
+    ),
   );
 });

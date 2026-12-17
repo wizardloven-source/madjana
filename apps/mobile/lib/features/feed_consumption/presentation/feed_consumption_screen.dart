@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -7,8 +9,10 @@ import '../../../shared/widgets/custom_numpad.dart';
 import '../../../shared/widgets/date_picker_field.dart';
 import '../../../shared/widgets/farm_selector.dart';
 import '../../../shared/widgets/modern_ui.dart';
+import '../../../shared/widgets/record_review_badge.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
+import '../../sync/providers/sync_provider.dart';
 import '../providers/feed_consumption_provider.dart';
 
 /// شاشة استهلاك العلف
@@ -181,6 +185,8 @@ class _FeedConsumptionScreenState extends ConsumerState<FeedConsumptionScreen> {
         _quantityKg = 0;
       });
       _loadTodayRecords();
+      // رفع فوري بعد الحفظ — بدونه يبقى السجل «في الانتظار» حتى 30 ثانية.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } else {
       _showError(result.error ?? 'فشل الحفظ');
     }
@@ -486,6 +492,12 @@ class _FeedConsumptionScreenState extends ConsumerState<FeedConsumptionScreen> {
                                   fontSize: 12,
                                   color: Colors.grey.shade600,
                                 ),
+                              ),
+                              const SizedBox(height: 6),
+                              // حالة المراجعة من الخادم (قراءة فقط)
+                              RecordReviewBadge(
+                                status: record.reviewStatus,
+                                note: record.reviewNote,
                               ),
                             ],
                           ),

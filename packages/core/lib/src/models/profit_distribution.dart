@@ -72,6 +72,9 @@ class ProfitDistribution {
   /// ملاحظات اختيارية (`notes`).
   final String? notes;
 
+  /// عملة هذا التوزيع (`currency_code`). دائمًا موجود، مسار M29v2.
+  final String currencyCode;
+
   const ProfitDistribution({
     required this.id,
     required this.farmId,
@@ -88,6 +91,7 @@ class ProfitDistribution {
     this.approvedAt,
     this.approvedBy,
     this.notes,
+    required this.currencyCode,
   });
 
   /// هل الرأس ما زال مسودة (قابلاً للاعتماد)؟
@@ -110,6 +114,7 @@ class ProfitDistribution {
       approvedAt: _parseDateTime(json['approved_at']),
       approvedBy: json['approved_by']?.toString(),
       notes: json['notes']?.toString(),
+      currencyCode: (json['currency'] ?? 'USD').toString(),
     );
   }
 }

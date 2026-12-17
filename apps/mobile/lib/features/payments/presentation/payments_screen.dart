@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -8,6 +10,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
 import '../../dispatch/providers/dispatch_provider.dart';
 import '../../../core/providers.dart';
+import '../../sync/providers/sync_provider.dart';
 
 /// شاشة قبض المبالغ - للمدير فقط
 ///
@@ -190,6 +193,8 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
       // إعادة تحميل الفواتير لتحديث حالة الدفع
       _dispatchesLoaded = false;
       _loadDispatches();
+      // رفع فوري للدفعة بعد الحفظ — بدونه تبقى «في الانتظار» حتى 30 ثانية.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } catch (e) {
       if (!mounted) return;
       _showError('حدث خطأ أثناء الحفظ');

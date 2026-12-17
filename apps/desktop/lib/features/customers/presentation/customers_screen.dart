@@ -32,7 +32,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   /// admin (isSystemAdmin) يرى كل المزارع ويعمل farmId فارغ (global).
   String get _currentFarmId {
     final user = ref.watch(authProvider).currentUser;
-    if (user?.isSystemAdmin ?? false) return '';
+    if (user?.role == UserRole.system_admin) return '';
     // Use widget.farmId if explicitly provided, otherwise user's default farm
     return widget.farmId ?? (user?.farmId ?? '');
   }

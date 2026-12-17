@@ -48,6 +48,9 @@ class RevenueRepositoryImpl implements RevenueRepository {
         await _localDao.update(localId, RevenueModel.fromJson(saved).copyWith(syncStatus: SyncStatus.synced));
       } catch (e) {
         debugPrint('madjana: revenue remote insert offline: $e');
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('حفظ الإيراد', e),
+        );
       }
     } else {
       await _localDao.update(revenue.id!, revenue.copyWith(syncStatus: SyncStatus.pending));
@@ -56,6 +59,9 @@ class RevenueRepositoryImpl implements RevenueRepository {
         await _localDao.update(revenue.id!, revenue.copyWith(syncStatus: SyncStatus.synced));
       } catch (e) {
         debugPrint('madjana: revenue remote update offline: $e');
+        FailureReporter.instance.report(
+          OperationFailure.offlineSaved('تعديل الإيراد', e),
+        );
       }
     }
   }
@@ -67,6 +73,9 @@ class RevenueRepositoryImpl implements RevenueRepository {
       await _remoteDatasource.delete(id);
     } catch (e) {
       debugPrint('madjana: revenue remote delete offline: $e');
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف الإيراد من الخادم', e),
+      );
     }
   }
 

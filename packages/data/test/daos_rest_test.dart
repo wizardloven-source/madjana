@@ -358,44 +358,218 @@ void main() {
     });
   });
 
-  group('DispatchRequestDao - طلبات التخريج (محلية، بدون مزامنة)', () {
+  group('DispatchRequestDao - طلبات التخريج (offline-first + طابور المزامنة)',
+      () {
+    DispatchRequestModel sample({
+      String customerId = 'c1',
+      int cartons = 10,
+      int trays = 4,
+      int stockEggs = 0,
+      DateTime? createdAt,
+    }) =>
+        DispatchRequestModel(
+          farmId: 'farm-1',
+          customerId: customerId,
+          cartons: cartons,
+          trays: trays,
+          stockEggs: stockEggs,
+          workerId: 'w-1',
+          createdAt: createdAt ?? DateTime(2026, 8, 1),
+        );
+
     test('insert ثم getAll/getByFarm بترتيب created_at تنازلي', () async {
       final dao = DispatchRequestDao();
-      await dao.insert(DispatchRequestModel(
-          farmId: 'farm-1', customerId: 'c1', requestedCartons: 10,
-          requestedTrays: 4, notes: 'أول', createdAt: DateTime(2026, 8, 1)));
-      await dao.insert(DispatchRequestModel(
-          farmId: 'farm-1', customerId: 'c2', requestedCartons: 5,
-          requestedTrays: 0, createdAt: DateTime(2026, 8, 3)));
+      await dao.insert(sample(customerId: 'c1', createdAt: DateTime(2026, 8, 1)));
+      await dao.insert(sample(
+          customerId: 'c2', cartons: 5, trays: 0, createdAt: DateTime(2026, 8, 3)));
 
       final all = await dao.getAll();
       expect(all.map((r) => r.status), everyElement('pending'));
       expect(all.map((r) => r.customerId), ['c2', 'c1']);
       expect((await dao.getByFarm('farm-1')), hasLength(2));
       expect(await dao.getByFarm('farm-9'), isEmpty);
+      // total_eggs محسوب بالنموذج: 5*360 + 0*30 = 1800
+      expect(all.first.totalEggs, 1800);
     });
 
-    test('insert لا يُولّد سجلات مزامنة', () async {
+    test('insert يُسجّل عملية INSERT في sync_queue', () async {
       final dao = DispatchRequestDao();
-      final id = await dao.insert(DispatchRequestModel(
-          farmId: 'farm-1', customerId: 'c1', requestedCartons: 1,
-          requestedTrays: 0, createdAt: DateTime(2026, 8, 5)));
-      expect(await pendingFor(id), isEmpty);
+      final id = await dao.insert(sample(cartons: 1, trays: 0, stockEggs: 90));
+
+      final queue = await pendingFor(id);
+      expect(queue, hasLength(1));
+      expect(queue.single['table_name'], 'dispatch_requests');
+      expect(queue.single['action'], 'INSERT');
+      expect(queue.single['farm_id'], 'farm-1');
+      expect(queue.single['operation_id'], isNotEmpty);
+
+      final payload = payloadOf(queue.single);
+      expect(payload['cartons'], 1);
+      expect(payload['trays'], 0);
+      expect(payload['total_eggs'], 360);
+      expect(payload['stock_eggs'], 90);
+      expect(payload['worker_id'], 'w-1');
+      // الحقول المحلية لا تُرفع
+      expect(payload.containsKey('farm_id'), isFalse);
+      expect(payload.containsKey('version'), isFalse);
     });
 
-    test('updateStatus ثم delete', () async {
+    test('getPending/countPending يرشّحان المعلّقة فقط', () async {
       final dao = DispatchRequestDao();
-      final id = await dao.insert(DispatchRequestModel(
-          farmId: 'farm-1', customerId: 'c1', requestedCartons: 3,
-          requestedTrays: 1, createdAt: DateTime(2026, 8, 6)));
+      final id = await dao.insert(sample(cartons: 2, trays: 0));
+      await dao.insert(sample(customerId: 'c2', cartons: 1, trays: 0));
 
-      await dao.updateStatus(id, 'approved');
+      expect(await dao.countPending(farmId: 'farm-1'), 2);
+
+      await dao.approve(id: id, decidedBy: 'm-1');
+      expect(await dao.countPending(farmId: 'farm-1'), 1);
+      expect(await dao.getPending(farmId: 'farm-1'), hasLength(1));
+      expect(await dao.getPending(farmId: 'farm-9'), isEmpty);
+    });
+
+    test('approve يكتب decided_at/decided_by ويُسجّل UPDATE في الطابور',
+        () async {
+      final dao = DispatchRequestDao();
+      final id = await dao.insert(sample(cartons: 3, trays: 1));
+      final decidedAt = DateTime(2026, 8, 7, 10, 30);
+
+      await dao.approve(id: id, decidedBy: 'm-1', decidedAt: decidedAt);
+
       final updated = (await dao.getByFarm('farm-1')).single;
-      expect(updated.status, 'approved');
+      expect(updated.status, DispatchRequestModel.statusApproved);
+      expect(updated.isApproved, isTrue);
+      expect(updated.decidedBy, 'm-1');
+      expect(updated.decidedAt, isNotNull);
       expect(updated.updatedAt, isNotNull);
 
+      final queue = await pendingFor(id);
+      expect(queue, hasLength(2));
+      final updateRow = queue.last;
+      expect(updateRow['action'], 'UPDATE');
+      expect(updateRow['table_name'], 'dispatch_requests');
+      // OCC: الإصدار السابق مطلوب لتطبيق التحديث على الخادم
+      final updatePayload = payloadOf(updateRow);
+      expect(updatePayload['previous_version'], 1);
+      expect(updatePayload['status'], DispatchRequestModel.statusApproved);
+    });
+
+    test('reject يضبط الحالة مرفوضة ويُسجّل UPDATE', () async {
+      final dao = DispatchRequestDao();
+      final id = await dao.insert(sample(cartons: 4, trays: 0));
+
+      await dao.reject(id: id, decidedBy: 'm-2');
+
+      final updated = (await dao.getByFarm('farm-1')).single;
+      expect(updated.status, DispatchRequestModel.statusRejected);
+      expect(updated.isRejected, isTrue);
+      expect(updated.decidedBy, 'm-2');
+
+      final queue = await pendingFor(id);
+      expect(queue.last['action'], 'UPDATE');
+    });
+
+    test('updateStatus يبقى متوافقاً (يعتمد على decide)', () async {
+      final dao = DispatchRequestDao();
+      final id = await dao.insert(sample(cartons: 3, trays: 1));
+
+      await dao.updateStatus(id, DispatchRequestModel.statusApproved);
+      final updated = (await dao.getByFarm('farm-1')).single;
+      expect(updated.status, DispatchRequestModel.statusApproved);
+      expect(updated.updatedAt, isNotNull);
+    });
+
+    test('delete يُعلّم deleted_at ويُسجّل DELETE', () async {
+      final dao = DispatchRequestDao();
+      final id = await dao.insert(sample(cartons: 1, trays: 1));
+
       await dao.delete(id);
+
+      // السجل يختفي من القراءات (مُرشَّحة بـ deleted_at IS NULL)
       expect(await dao.getByFarm('farm-1'), isEmpty);
+      expect(await dao.getAll(), isEmpty);
+      expect(await dao.getById(id), isNotNull);
+
+      final queue = await pendingFor(id);
+      expect(queue.last['action'], 'DELETE');
+      expect(payloadOf(queue.last)['previous_version'], 1);
+    });
+  });
+
+  group('DispatchRequestModel - توحيد الحقول', () {
+    test('totalEggs يُحسب من cartons/trays عند غيابه', () {
+      final model = DispatchRequestModel(
+        farmId: 'farm-1',
+        cartons: 2,
+        trays: 3,
+        createdAt: DateTime(2026, 8, 1),
+      );
+      expect(model.totalEggs, 2 * 360 + 3 * 30);
+      expect(model.status, DispatchRequestModel.statusPending);
+      expect(model.isPending, isTrue);
+    });
+
+    test('fromJson يتسامح مع الأسماء القديمة requested_cartons/trays', () {
+      final model = DispatchRequestModel.fromJson({
+        'id': 'r1',
+        'farm_id': 'farm-1',
+        'requested_cartons': 7,
+        'requested_trays': 2,
+        'created_at': '2026-08-01T00:00:00.000Z',
+      });
+      expect(model.cartons, 7);
+      expect(model.trays, 2);
+      expect(model.totalEggs, 7 * 360 + 2 * 30);
+      expect(model.status, DispatchRequestModel.statusPending);
+    });
+
+    test('fromJson يوحّد الحالات القديمة والعربية', () {
+      DispatchRequestModel make(String status) =>
+          DispatchRequestModel.fromJson({
+            'farm_id': 'f',
+            'status': status,
+            'created_at': '2026-08-01T00:00:00.000Z',
+          });
+
+      expect(make('approved').status, DispatchRequestModel.statusApproved);
+      expect(make('accepted').status, DispatchRequestModel.statusApproved);
+      expect(make('معتمد').status, DispatchRequestModel.statusApproved);
+      expect(make('rejected').status, DispatchRequestModel.statusRejected);
+      expect(make('مرفوض').status, DispatchRequestModel.statusRejected);
+      expect(make('pending').status, DispatchRequestModel.statusPending);
+      expect(make('').status, DispatchRequestModel.statusPending);
+    });
+
+    test('toJson يُصدر الأسماء الموحّدة ويحذف null', () {
+      final json = DispatchRequestModel(
+        farmId: 'farm-1',
+        cartons: 1,
+        trays: 0,
+        createdAt: DateTime(2026, 8, 1),
+      ).toJson();
+
+      expect(json['farm_id'], 'farm-1');
+      expect(json['cartons'], 1);
+      expect(json['trays'], 0);
+      expect(json['total_eggs'], 360);
+      expect(json['status'], DispatchRequestModel.statusPending);
+      expect(json.containsKey('flock_id'), isFalse);
+      expect(json.containsKey('decided_at'), isFalse);
+    });
+
+    test('decided() يُعيد نسخة بحالة القرار', () {
+      final model = DispatchRequestModel(
+        farmId: 'farm-1',
+        cartons: 1,
+        createdAt: DateTime(2026, 8, 1),
+      );
+      final decided = model.decided(
+        status: DispatchRequestModel.statusApproved,
+        decidedAt: DateTime(2026, 8, 2),
+        decidedBy: 'm-1',
+      );
+      expect(decided.status, DispatchRequestModel.statusApproved);
+      expect(decided.decidedBy, 'm-1');
+      expect(model.status, DispatchRequestModel.statusPending);
     });
   });
 

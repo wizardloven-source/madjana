@@ -11,6 +11,18 @@ abstract class EggProductionRepository {
   /// جلب سجل تاريخ معين (لزر "نسخ من أمس")
   Future<EggProductionModel?> getRecordByDate(String farmId, DateTime date);
 
+  /// ═══ PHASE 4 ═══
+  /// جلب السجل المطابق تماماً لـ (مدجنة + تاريخ + عنبر) بنقطة واحدة.
+  ///
+  /// يُستخدم لكشف تكرار الحفظ قبل الكتابة، بما في ذلك التواريخ السابقة — بلا
+  /// تحميل تاريخ المزرعة كله. يعيد `null` إن لم يوجد سجل مطابق.
+  Future<EggProductionModel?> getExactRecord({
+    required String farmId,
+    required String flockId,
+    required DateTime date,
+    int? sectionNo,
+  });
+
   /// مزامنة السجلات المعلقة مع السحابة
   Future<void> syncPendingRecords();
 

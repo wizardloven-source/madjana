@@ -16,6 +16,19 @@ class FeedConsumptionModel {
   final int version;
   final int? previousVersion;
 
+  /// حالة المراجعة — يضبطها الخادم فقط (قراءة فقط على العميل).
+  /// 'pending' | 'approved' | 'returned'
+  final String reviewStatus;
+
+  /// ملاحظة المراجع (عند الإرجاع)
+  final String? reviewNote;
+
+  /// وقت المراجعة (من الخادم)
+  final DateTime? reviewedAt;
+
+  /// معرّف من راجع السجل (من الخادم)
+  final String? reviewedBy;
+
   const FeedConsumptionModel({
     this.id,
     required this.farmId,
@@ -29,6 +42,10 @@ class FeedConsumptionModel {
     this.sectionNo,
     this.version = 1,
     this.previousVersion,
+    this.reviewStatus = 'pending',
+    this.reviewNote,
+    this.reviewedAt,
+    this.reviewedBy,
   });
 
   /// حساب الكمية بالكيلو من عدد الأكياس
@@ -50,6 +67,44 @@ class FeedConsumptionModel {
 
   bool get isValid => quantityKg > 0;
 
+  FeedConsumptionModel copyWith({
+    String? id,
+    String? farmId,
+    String? flockId,
+    DateTime? date,
+    FeedEntryMode? entryMode,
+    int? bagsCount,
+    double? quantityKg,
+    String? workerId,
+    SyncStatus? syncStatus,
+    int? sectionNo,
+    int? version,
+    int? previousVersion,
+    String? reviewStatus,
+    String? reviewNote,
+    DateTime? reviewedAt,
+    String? reviewedBy,
+  }) {
+    return FeedConsumptionModel(
+      id: id ?? this.id,
+      farmId: farmId ?? this.farmId,
+      flockId: flockId ?? this.flockId,
+      date: date ?? this.date,
+      entryMode: entryMode ?? this.entryMode,
+      bagsCount: bagsCount ?? this.bagsCount,
+      quantityKg: quantityKg ?? this.quantityKg,
+      workerId: workerId ?? this.workerId,
+      syncStatus: syncStatus ?? this.syncStatus,
+      sectionNo: sectionNo ?? this.sectionNo,
+      version: version ?? this.version,
+      previousVersion: previousVersion ?? this.previousVersion,
+      reviewStatus: reviewStatus ?? this.reviewStatus,
+      reviewNote: reviewNote ?? this.reviewNote,
+      reviewedAt: reviewedAt ?? this.reviewedAt,
+      reviewedBy: reviewedBy ?? this.reviewedBy,
+    );
+  }
+
   factory FeedConsumptionModel.fromJson(Map<String, dynamic> json) {
     return FeedConsumptionModel(
       id: json['id'] as String?,
@@ -69,6 +124,13 @@ class FeedConsumptionModel {
         orElse: () => SyncStatus.pending,
       ),
       version: json['version'] as int? ?? 1,
+      // ═══ حالة المراجعة — قراءة فقط من الخادم (لا تُرسل أبداً) ═══
+      reviewStatus: (json['review_status'] as String?) ?? 'pending',
+      reviewNote: json['review_note'] as String?,
+      reviewedAt: json['reviewed_at'] != null
+          ? DateTime.tryParse(json['reviewed_at'] as String)
+          : null,
+      reviewedBy: json['reviewed_by'] as String?,
     );
   }
 

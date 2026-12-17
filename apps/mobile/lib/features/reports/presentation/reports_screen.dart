@@ -30,15 +30,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   List<OpeningBalanceModel> _openingBalances = [];
 
   // م11: الأرصدة الافتتاحية تدخل في «تراكمي» فقط؛ «فترة» يصفِّرها.
-  int get _openingEggs => _mode == ReportMode.cumulative
-      ? _openingBalances.fold<int>(0, (s, b) => s + b.eggsProduced)
-      : 0;
-  int get _openingMortality => _mode == ReportMode.cumulative
-      ? _openingBalances.fold<int>(0, (s, b) => s + b.mortalityCount)
-      : 0;
-  double get _openingFeed => _mode == ReportMode.cumulative
-      ? _openingBalances.fold<double>(0, (s, b) => s + b.feedConsumedKg)
-      : 0.0;
+  // م4: التجميع من نقطة واحدة (`OpeningBalanceTotals`) فلا تتفرّق الصيغة
+  // بين شاشة وأخرى، وتُظهر تحذيراً للأرصدة المجمّعة بلا تواريخ.
+  OpeningBalanceTotals get _openingTotals =>
+      OpeningBalanceTotals.sum(_openingBalances, mode: _mode);
+
+  int get _openingEggs => _openingTotals.eggsProduced;
+  int get _openingMortality => _openingTotals.mortalityCount;
+  double get _openingFeed => _openingTotals.feedConsumedKg;
 
   @override
   void initState() {
@@ -197,6 +196,30 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                     'يشمل الأرصدة الافتتاحية (التجهيز)',
                     style: TextStyle(
                         fontSize: 12, color: AppColors.textTertiary),
+                    textAlign: TextAlign.right,
+                  ),
+                ],
+                // م4: الأرصدة المجمّعة بلا تواريخ تُحتسب كرقم تراكمي واحد.
+                // التنبيه ظاهر دائماً بدل أن يظهر الرقم بلا سياقه.
+                if (_openingTotals.hasAggregated) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'تنبيه: أرصدة القطيع القديم إجمالية بلا تواريخ — '
+                    'تُحتسب تراكمياً ولا تُوزَّع على أيام.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppStatusColors.warning(context)),
+                    textAlign: TextAlign.right,
+                  ),
+                ],
+                if (_openingTotals.excludedForPeriod) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'أرصدة التجهيز غير محتسبة في وضع «فترة» — '
+                    'حوِّل إلى «تراكمي» لتشملها.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: AppStatusColors.warning(context)),
                     textAlign: TextAlign.right,
                   ),
                 ],

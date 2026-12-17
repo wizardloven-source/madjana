@@ -10,7 +10,8 @@ class EggProductionDao {
 
   /// حفظ سجل:
   /// - إذا كان (id) معروفاً => تعديل: استبدال القيم بالكامل (لا دمج)
-  /// - إذا كان id == null => إدخال جديد: يدمج مع سجل نفس (مدجنة+تاريخ+عنبر) إن وجد
+  /// - إذا كان id == null => إدخال جديد: إن وُجد سجل لنفس (مدجنة+تاريخ+عنبر)
+  ///   فهو **تحرير له**، فتُستبدل قيمه بالكامل بدل جمعها (انظر التعليق داخل الفرع).
   Future<String> insert(EggProductionModel record) async {
     final db = await LocalDatabase.database;
     final dateStr = record.date.toIso8601String().split('T').first;
@@ -81,21 +82,30 @@ class EggProductionDao {
     );
 
     if (existing.isNotEmpty) {
-      // تحديث السجل الموجود: دمج الإنتاج الجديد مع القديم
+      // سجل نفس (مدجنة+تاريخ+عنبر) موجود => استبدال قيمه لا جمعها.
+      //
+      // الخلفية (إصلاح حرج): كان هذا الفرع يجمع الكميات الجديدة على القديمة
+      // (`old + record`)، بينما الشاشة تحفظ دائماً بـ`id == null` — فكل حفظ
+      // يمرّ من هنا. النتيجة أن تصحيح الرقم (كتابة 2 كرتونة بدل 12) كان
+      // يضاعفه بدل أن يصحّحه: 2 ثم 24.
+      //
+      // والخادم يفرض صفاً واحداً لكل (flock_id, date, section_no) عبر الفهرس
+      // الفريد الجزئي `idx_egg_production_flock_date_section`، فدلالة هذا
+      // الفرع يجب أن تكون «تحرير السجل القائم»، والتحرير استبدال.
       final old = existing.first;
       final oldId = old['id'] as String;
-      final oldCartons = (old['cartons'] as int?) ?? 0;
-      final oldTrays = (old['trays'] as int?) ?? 0;
-      final oldLoose = (old['loose_eggs'] as int?) ?? 0;
-      final oldBroken = (old['broken_eggs'] as int?) ?? 0;
-      final oldDirty = (old['dirty_eggs'] as int?) ?? 0;
       final oldVersion = (old['version'] as int?) ?? 1;
 
-      final newCartons = oldCartons + record.cartons;
-      final newTrays = oldTrays + record.trays;
-      final newLoose = oldLoose + record.looseEggs;
-      final newBroken = oldBroken + record.brokenEggs;
-      final newDirty = oldDirty + record.dirtyEggs;
+      final newCartons = record.cartons;
+      final newTrays = record.trays;
+      final newLoose = record.looseEggs;
+      final newBroken = record.brokenEggs;
+      final newDirty = record.dirtyEggs;
+      final newTotal = EggCalculator.calculateTotal(
+        cartons: newCartons,
+        trays: newTrays,
+        looseEggs: newLoose,
+      );
 
       await db.update(
         _table,
@@ -103,10 +113,12 @@ class EggProductionDao {
           'cartons': newCartons,
           'trays': newTrays,
           'loose_eggs': newLoose,
-          'total_eggs': newCartons * 360 + newTrays * 30 + newLoose,
+          'total_eggs': newTotal,
           'broken_eggs': newBroken,
           'dirty_eggs': newDirty,
           'tray_weight_kg': record.trayWeightKg,
+          'section_no': record.sectionNo,
+          'worker_id': record.workerId,
           'sync_status': SyncStatus.pending.name,
           'version': oldVersion + 1,
           'updated_at': DateTime.now().toIso8601String(),
@@ -194,6 +206,45 @@ class EggProductionDao {
     );
 
     return maps.map(_fromMap).toList();
+  }
+
+  /// ═══ PHASE 4 ═══
+  /// جلب السجل المطابق تماماً لـ (مدجنة + تاريخ + عنبر) — استعلام بنقطة واحدة.
+  ///
+  /// **لماذا لا يُستخدم [getAll] للتواريخ السابقة:** كشف التكرار في الشاشة كان
+  /// يقرأ سجلات *اليوم* فقط، فمن يُدخل بتاريخ سابق لا يُنبَّه إلى أن الحفظ
+  /// سيستبدل سجلاً قائماً. البديل الساذج — جلب كل التاريخ — يجعل شاشة إدخال
+  /// يومية تقرأ جدولاً غير محدود عند كل فتح، وهو أسوأ من الخطر الذي يمنعه.
+  ///
+  /// هذا الاستعلام يستخدم الفهرس `idx_egg_production_farm_date` ثم يفلتر
+  /// المدجنة/العنبر، فيعيد **صفاً واحداً على الأكثر** بدل N صفاً. التكلفة ثابتة
+  /// عملياً مهما كبر تاريخ المزرعة، فيمكن تشغيلها عند الحفظ بلا كلفة محسوسة.
+  ///
+  /// `sectionNo == null` يُطابَق بـ `IS NULL` (لا `= NULL` التي لا تطابق شيئاً)،
+  /// وهو نفس منطق [insert] حتى لا يختلف ما يراه المستخدم عمّا سيحدث فعلاً.
+  Future<EggProductionModel?> getExactRecord({
+    required String farmId,
+    required String flockId,
+    required DateTime date,
+    int? sectionNo,
+  }) async {
+    final db = await LocalDatabase.database;
+    final dateStr = date.toIso8601String().split('T').first;
+
+    final maps = await db.query(
+      _table,
+      where: 'farm_id = ? AND flock_id = ? AND date = ? AND '
+          '${sectionNo != null ? 'section_no = ?' : 'section_no IS NULL'}',
+      whereArgs: [
+        farmId,
+        flockId,
+        dateStr,
+        if (sectionNo != null) sectionNo,
+      ],
+      limit: 1,
+    );
+
+    return maps.isEmpty ? null : _fromMap(maps.first);
   }
 
   /// جلب سجل حسب التاريخ (لزر "نسخ من أمس")
@@ -349,6 +400,13 @@ class EggProductionDao {
       updatedAt: map['updated_at'] != null
           ? DateTime.tryParse(map['updated_at'] as String)
           : null,
+      // ═══ حالة المراجعة — قراءة فقط (تصل من الخادم عبر pull) ═══
+      reviewStatus: (map['review_status'] as String?) ?? 'pending',
+      reviewNote: map['review_note'] as String?,
+      reviewedAt: map['reviewed_at'] != null
+          ? DateTime.tryParse(map['reviewed_at'] as String)
+          : null,
+      reviewedBy: map['reviewed_by'] as String?,
       // ═══ C1 FIX: قراءة الإصدار من قاعدة البيانات ═══
       version: (map['version'] as int?) ?? 1,
     );

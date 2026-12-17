@@ -67,6 +67,84 @@ FeedCost feedCostOf(Iterable<FeedReceivedModel> shipments) {
 
 // ─── Date Range Utilities ───
 
+// ─── Real egg price ───
+
+/// متوسط سعر بيع البيضة **الفعلي** مستخرجاً من فواتير التخريج.
+///
+/// لم يكن هناك سعر بيضة في أي موديل: `DispatchModel` بلا حقول مالية، والسعر
+/// موجود فقط في `PaymentModel.pricePerCarton/totalDue` لكل فاتورة. لذلك كان
+/// كل مزوّد يمرّر `pricePerEgg: 0` فيصير الإيراد التقديري صفراً والتكلفة
+/// «بلا إيراد» — رقم مضلّل بلا أي تنبيه.
+///
+/// هنا تُحسب القيمة من الواقع: مجموع قيم الفواتير المسعّرة ÷ مجموع بيض
+/// تخريجاتها. تُستخدم كسعر بيع مرجعي عند تقدير إيراد قطيع لم تُسجَّل فواتيره
+/// بعد، ولا تُستخدم أبداً بدلاً من الإيراد الفعلي عندما توجد فواتير.
+class EggPrice {
+  /// سعر البيضة الواحدة (0 عند غياب أي فاتورة مسعّرة).
+  final double pricePerEgg;
+
+  /// عدد التخريجات المسعّرة التي دخلت الحساب.
+  final int pricedDispatches;
+
+  /// عدد البيض المُخرَّج في تلك التخريجات.
+  final int dispatchedEggs;
+
+  const EggPrice({
+    required this.pricePerEgg,
+    required this.pricedDispatches,
+    required this.dispatchedEggs,
+  });
+
+  static const empty = EggPrice(
+    pricePerEgg: 0,
+    pricedDispatches: 0,
+    dispatchedEggs: 0,
+  );
+
+  /// هل يوجد سعر حقيقي يمكن الاعتماد عليه؟
+  bool get hasData => pricePerEgg > 0;
+
+  /// يُحتسب لكل تخريج أقصى `totalDue` بين مدفوعاته (الدفع بالتقسيط يُسجّل
+  /// عدة دفعات لنفس الفاتورة، وجمعها يضاعف السعر).
+  static EggPrice calculate({
+    required List<DispatchModel> dispatches,
+    required List<PaymentModel> payments,
+  }) {
+    if (dispatches.isEmpty) return empty;
+
+    final invoiceByDispatch = <String, double>{};
+    for (final p in payments) {
+      final dispatchId = p.dispatchId;
+      if (dispatchId == null) continue;
+      if (p.totalDue > (invoiceByDispatch[dispatchId] ?? 0)) {
+        invoiceByDispatch[dispatchId] = p.totalDue;
+      }
+    }
+
+    var revenue = 0.0;
+    var eggs = 0;
+    var priced = 0;
+    for (final d in dispatches) {
+      final id = d.id;
+      if (id == null) continue;
+      final due = invoiceByDispatch[id] ?? 0;
+      if (due <= 0) continue;
+      final dispatchEggs = d.totalEggs;
+      if (dispatchEggs <= 0) continue;
+      revenue += due;
+      eggs += dispatchEggs;
+      priced++;
+    }
+
+    if (eggs <= 0) return empty;
+    return EggPrice(
+      pricePerEgg: revenue / eggs,
+      pricedDispatches: priced,
+      dispatchedEggs: eggs,
+    );
+  }
+}
+
 /// وضع التقرير (م11): «فترة» تعرض نشاط النطاق المحدد فقط، و«تراكمي»
 /// تضيف الأرصدة الافتتاحية كاملة بلا ترشيح بتاريخ إنشائها.
 enum ReportMode { period, cumulative }
@@ -211,11 +289,16 @@ class ProductionKpi {
         daysWithData: 0,
       );
 
-  double get wasteRate =>
-      totalEggs > 0 ? (brokenEggs + dirtyEggs) / totalEggs * 100 : 0;
+  /// نسبة الهدر = (المكسور + الوسخ) ÷ الإجمالي — عبر معادلة موحّدة.
+  double get wasteRate => FarmAnalytics.wasteRate(
+        totalEggs: totalEggs,
+        brokenEggs: brokenEggs,
+        dirtyEggs: dirtyEggs,
+      );
 
+  /// متوسط البيض اليومي — عبر معادلة موحّدة ( صفر عند غياب الأيام ).
   double get avgDailyEggs =>
-      daysWithData > 0 ? totalEggs / daysWithData : 0;
+      FarmAnalytics.perDay(total: totalEggs, days: daysWithData);
 
   /// Calculate production KPIs for a given set of records
   static ProductionKpi calculate({
@@ -266,8 +349,10 @@ class ProductionKpi {
       current: current,
       previous: previous,
       diff: (a, b) {
-        if (b.totalEggs == 0) return a.totalEggs > 0 ? 100 : 0;
-        return (a.totalEggs - b.totalEggs) / b.totalEggs * 100;
+        return FarmAnalytics.percentChange(
+          current: a.totalEggs.toDouble(),
+          previous: b.totalEggs.toDouble(),
+        );
       },
     );
   }
@@ -353,8 +438,10 @@ class MortalityKpi {
       current: current,
       previous: previous,
       diff: (a, b) {
-        if (b.totalDeaths == 0) return a.totalDeaths > 0 ? 100 : 0;
-        return (a.totalDeaths - b.totalDeaths) / b.totalDeaths * 100;
+        return FarmAnalytics.percentChange(
+          current: a.totalDeaths.toDouble(),
+          previous: b.totalDeaths.toDouble(),
+        );
       },
     );
   }
@@ -409,7 +496,8 @@ class FeedKpi {
         .where((r) => range.contains(r.date))
         .fold<double>(0, (s, r) => s + r.quantityKg);
 
-    final avgDaily = range.days > 0 ? consumedInRange / range.days : 0.0;
+    final avgDaily =
+        FarmAnalytics.perDay(total: consumedInRange, days: range.days);
     final daysLeft = FarmAnalytics.feedDaysLeft(
       stockKg: currentStockKg,
       avgDailyConsumptionKg: avgDaily,
@@ -422,7 +510,10 @@ class FeedKpi {
       avgDailyConsumptionKg: avgDaily,
       daysRemaining: daysLeft,
       level: FarmAnalytics.feedLevel(daysLeft),
-      feedPerBird: totalBirds > 0 ? consumedInRange / totalBirds : 0,
+      feedPerBird: FarmAnalytics.perBird(
+        total: consumedInRange,
+        birds: totalBirds,
+      ),
     );
   }
 
@@ -434,8 +525,10 @@ class FeedKpi {
       current: current,
       previous: previous,
       diff: (a, b) {
-        if (b.consumedKg == 0) return a.consumedKg > 0 ? 100 : 0;
-        return (a.consumedKg - b.consumedKg) / b.consumedKg * 100;
+        return FarmAnalytics.percentChange(
+          current: a.consumedKg,
+          previous: b.consumedKg,
+        );
       },
     );
   }
@@ -674,17 +767,27 @@ class FlockPerformance {
       production: production,
       mortality: mortalityKpi,
       feed: feedKpi,
-      eggsPerBird: flock.currentCount > 0
-          ? production.totalEggs / flock.currentCount
-          : 0,
-      feedPerBird: flock.currentCount > 0
-          ? feedKpi.consumedKg / flock.currentCount
-          : 0,
+      eggsPerBird: FarmAnalytics.perBird(
+        total: production.totalEggs,
+        birds: flock.currentCount,
+      ),
+      feedPerBird: FarmAnalytics.perBird(
+        total: feedKpi.consumedKg,
+        birds: flock.currentCount,
+      ),
       estimatedRevenue: revenue,
       costBreakdown: cost,
       estimatedMargin: revenue - cost.totalCost,
-      costPerEgg: totalEggs > 0 ? cost.totalCost / totalEggs : 0,
-      marginPerEgg: totalEggs > 0 ? (revenue - cost.totalCost) / totalEggs : 0,
+      // م4: المعادلتان المركزيتان بدل قسمتين محليتين ثانيتين.
+      costPerEgg: FarmAnalytics.costPerEgg(
+        totalCost: cost.totalCost,
+        totalEggs: totalEggs,
+      ),
+      marginPerEgg: FarmAnalytics.marginPerEgg(
+        revenue: revenue,
+        totalCost: cost.totalCost,
+        totalEggs: totalEggs,
+      ),
     );
   }
 }
@@ -916,37 +1019,50 @@ class CostPerEgg {
   ///
   /// Only includes costs that can be attributed to the farm:
   /// - Feed received (price * quantity)
-  /// - Medications (count-based, no price in schema → estimated)
+  /// - Medications (سعر الوحدة من المخزون أو `MedicationModel.cost`)
   /// - Expenses (all categories)
   ///
   /// If totalEggs is 0, costPerEgg is 0 (no division by zero).
+  ///
+  /// م4: التكلفة تُحسب عبر [FlockCostCalculator] — الجهة الوحيدة التي تعرف
+  /// أولويات تسعير الأدوية (سعر المخزون ثم `m.cost` ثم «بلا سعر»). كان هنا
+  /// `medicationCost: 0` مع تعليق «لا يوجد حقل سعر»، وهو غير صحيح بعد
+  /// إضافة `MedicationModel.cost`، فكانت التكلفة الكلية للبيضة أقل من
+  /// حقيقتها بصمت.
   static CostPerEgg calculate({
     required List<FeedReceivedModel> feedReceived,
     required List<ExpenseModel> expenses,
     required List<EggProductionModel> eggs,
     required DateRange range,
+    List<MedicationModel> medications = const [],
+    List<StockAdjustment> stockAdjustments = const [],
+    Map<String, double> inventoryUnitPrices = const {},
   }) {
     final feed =
         feedCostOf(feedReceived.where((r) => range.contains(r.date)));
-    final feedCost = feed.cost;
-
-    final expensesCost = expenses
-        .where((e) => range.contains(e.date))
-        .fold<double>(0, (s, e) => s + e.amount);
 
     final totalEggs = eggs
         .where((e) => range.contains(e.date))
         .fold<int>(0, (s, e) => s + e.totalEggs);
 
-    final totalCost = feedCost + expensesCost;
+    // مستوى المزرعة: كل الشحنات وكل الأدوية والمصروفات العامة (كالرواتب)
+    // تدخل، بخلاف تكلفة القطيع التي تستبعد `flock_id == null`.
+    final cost = FlockCostCalculator.calculateFarm(
+      feedReceived: feedReceived.where((r) => range.contains(r.date)),
+      expenses: expenses.where((e) => range.contains(e.date)),
+      medications: medications.where((m) => range.contains(m.date)),
+      stockAdjustments: stockAdjustments,
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
 
     return CostPerEgg(
-      feedCost: feedCost,
-      medicationCost: 0, // No price field in medications table
-      expensesCost: expensesCost,
-      totalCost: totalCost,
+      feedCost: cost.feedCost,
+      medicationCost: cost.medicationCost,
+      expensesCost: cost.expensesCost,
+      totalCost: cost.totalCost,
       totalEggs: totalEggs,
-      costPerEgg: totalEggs > 0 ? totalCost / totalEggs : 0,
+      costPerEgg:
+          FarmAnalytics.costPerEgg(totalCost: cost.totalCost, totalEggs: totalEggs),
       feed: feed,
     );
   }
@@ -959,10 +1075,12 @@ class CostPerEgg {
     required DateRange range,
     required String flockId,
     required double flockShareRatio,
+    List<MedicationModel> medications = const [],
+    List<StockAdjustment> stockAdjustments = const [],
+    Map<String, double> inventoryUnitPrices = const {},
   }) {
     final feed = feedCostOf(feedReceived
         .where((r) => range.contains(r.date) && r.flockId == flockId));
-    final flockFeedCost = feed.cost;
 
     // Shared expenses proportional to flock's egg production
     final totalFarmEggs = eggs
@@ -979,15 +1097,29 @@ class CostPerEgg {
         .where((e) => range.contains(e.date) && e.flockId == flockId)
         .fold<int>(0, (s, e) => s + e.totalEggs);
 
-    final totalCost = flockFeedCost + flockExpenses;
+    // مصروفات القطيع المباشرة + نصيبه من المشتركة؛ الأدوية بسعرها الحقيقي.
+    final cost = FlockCostCalculator.calculate(
+      flockId: flockId,
+      feedReceived: feedReceived
+          .where((r) => range.contains(r.date) && r.flockId == flockId),
+      expenses: const [],
+      medications: medications
+          .where((m) => range.contains(m.date) && m.flockId == flockId),
+      // التسويات بلا قطيع (`flockId == null`) لا تُنسب لقطيع بعينه: نسبتها
+      // لكل قطيع تُضاعف التكلفة بعدد القطعان. تُحتسب في مستوى المزرعة فقط.
+      stockAdjustments: stockAdjustments.where((s) => s.flockId == flockId),
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
+    final totalCost = cost.totalCost + flockExpenses;
 
     return CostPerEgg(
-      feedCost: flockFeedCost,
-      medicationCost: 0,
+      feedCost: cost.feedCost,
+      medicationCost: cost.medicationCost,
       expensesCost: flockExpenses,
       totalCost: totalCost,
       totalEggs: flockEggs,
-      costPerEgg: flockEggs > 0 ? totalCost / flockEggs : 0,
+      costPerEgg:
+          FarmAnalytics.costPerEgg(totalCost: totalCost, totalEggs: flockEggs),
       feed: feed,
     );
   }
@@ -1005,12 +1137,22 @@ class FlockProfitability {
   final double outstanding; // المستحق = revenue - collected
   final double feedCost;
   final double expensesCost;
+
+  /// تكلفة الأدوية بسعرها الحقيقي (`MedicationModel.cost` أو سعر المخزون).
+  final double medicationCost;
+
   final double totalCost;
   final double estimatedMargin;
   final double marginPerEgg;
   final double marginPercent;
   final int totalEggs;
   final String classification; // 'profitable', 'breakeven', 'loss'
+
+  /// هل [revenue] **تقديري** (سعر بيضة × بيض) لأن الفواتير لم تُسجَّل بعد؟
+  ///
+  /// الفرق مهم للمدير: الإيراد الفعلي يجب أن يبقى من الفواتير؛ التقدير
+  /// يجعل الشاشة تتحدث بالبيانات المتاحة، لكن يجب أن يظهر أنه تقدير.
+  final bool revenueIsEstimated;
 
   /// شحنات علف بلا سعر — لم تُحتسب في [feedCost]/[totalCost]، فـ
   /// [estimatedMargin] و[marginPercent] أعلى من الواقع عند وجودها.
@@ -1030,6 +1172,8 @@ class FlockProfitability {
     required this.marginPercent,
     required this.totalEggs,
     required this.classification,
+    this.medicationCost = 0,
+    this.revenueIsEstimated = false,
     this.feed = const FeedCost(0, 0, 0),
   });
 
@@ -1058,8 +1202,12 @@ class FlockProfitability {
     required List<FeedReceivedModel> feedReceived,
     required List<ExpenseModel> expenses,
     required DateRange range,
-    required double pricePerEgg,
-    required int totalFarmEggs,
+    List<MedicationModel> medications = const [],
+    List<StockAdjustment> stockAdjustments = const [],
+    Map<String, double> inventoryUnitPrices = const {},
+    double pricePerEgg = 0,
+    int totalFarmEggs = 0,
+    OpeningBalanceModel? openingBalance,
   }) {
     // Revenue: قيمة فواتير البيض — كل فاتورة تُحتسب مرة واحدة
     // حتى لو قُسّط الدفع على عدة سجلات قبض (تُأخذ أقصى totalDue لكل فاتورة).
@@ -1086,30 +1234,55 @@ class FlockProfitability {
       }
       collectedTotal += p.amountPaid;
     }
-    final revenue = invoiceByDispatch.values.fold<double>(0, (s, v) => s + v);
-    final outstanding = revenue - collectedTotal;
+    final invoicedRevenue =
+        invoiceByDispatch.values.fold<double>(0, (s, v) => s + v);
 
-    // Feed cost: direct + shared
-    final feed = feedCostOf(feedReceived
-        .where((r) => range.contains(r.date) && r.flockId == flock.id));
-    final directFeedCost = feed.cost;
-
-    // Shared expenses proportional to egg production
+    // البيض: حركات الفترة + رصيد الافتتاح في الوضع التراكمي فقط (م11) —
+    // نفس قاعدة ProductionKpi حتى لا يختلف «عدد البيض» بين شاشتين.
+    final openingEggs = range.mode == ReportMode.cumulative
+        ? (openingBalance?.eggsProduced ?? 0)
+        : 0;
     final flockEggs = eggs
-        .where((e) => range.contains(e.date) && e.flockId == flock.id)
-        .fold<int>(0, (s, e) => s + e.totalEggs);
-    final farmTotalEggs = eggs
-        .where((e) => range.contains(e.date))
-        .fold<int>(0, (s, e) => s + e.totalEggs);
+            .where((e) => range.contains(e.date) && e.flockId == flock.id)
+            .fold<int>(0, (s, e) => s + e.totalEggs) +
+        openingEggs;
+    final farmTotalEggs = totalFarmEggs > 0
+        ? totalFarmEggs
+        : eggs
+            .where((e) => range.contains(e.date))
+            .fold<int>(0, (s, e) => s + e.totalEggs);
     final farmExpenses = expenses
         .where((e) => range.contains(e.date))
         .fold<double>(0, (s, e) => s + e.amount);
-    final sharedExpenses =
-        farmTotalEggs > 0 ? farmExpenses * (flockEggs / farmTotalEggs) : 0.0;
+    final sharedExpenses = farmTotalEggs > 0
+        ? farmExpenses * (flockEggs / farmTotalEggs)
+        : 0.0;
 
-    final totalCost = directFeedCost + sharedExpenses;
+    // التكلفة الحقيقية: العلف بالسعر الفعلي + الأدوية بسعرها + التسويات.
+    final cost = FlockCostCalculator.calculate(
+      flockId: flock.id,
+      feedReceived: feedReceived.where((r) => range.contains(r.date)),
+      expenses: const [],
+      medications:
+          medications.where((m) => range.contains(m.date) && m.flockId == flock.id),
+      // التسويات بلا قطيع تُحتسب على مستوى المزرعة فقط، وإلا تكرّرت في
+      // تكلفة كل قطيع بعدد القطعان.
+      stockAdjustments: stockAdjustments.where((s) => s.flockId == flock.id),
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
+    // المصروفات المتنوعة تُنسب بالحصّة (قد تكون مشتركة بين القطعان).
+    final totalCost = cost.totalCost + sharedExpenses;
+
+    // الإيراد من الفواتير؛ وإن لم تُسجَّل فاتورة بعد يُقدَّر بقيمة البيض
+    // بسعر البيع ([pricePerEgg]) مع تعليمه «تقديري» بدل ادّعاء دقة.
+    final estimatedRevenue = pricePerEgg > 0 ? flockEggs * pricePerEgg : 0.0;
+    final revenueIsEstimated = invoicedRevenue == 0 && estimatedRevenue > 0;
+    final revenue = revenueIsEstimated ? estimatedRevenue : invoicedRevenue;
+    final outstanding =
+        revenueIsEstimated ? 0.0 : invoicedRevenue - collectedTotal;
+
     final margin = revenue - totalCost;
-    final marginPercent = revenue > 0 ? (margin / revenue * 100).toDouble() : 0.0;
+    final marginPercent = FarmAnalytics.percentOf(part: margin, whole: revenue);
 
     String classification;
     if (margin > 0) {
@@ -1126,15 +1299,22 @@ class FlockProfitability {
       revenue: revenue,
       collected: collectedTotal,
       outstanding: outstanding,
-      feedCost: directFeedCost,
+      feedCost: cost.feedCost,
       expensesCost: sharedExpenses,
+      medicationCost: cost.medicationCost,
       totalCost: totalCost,
       estimatedMargin: margin,
-      marginPerEgg: flockEggs > 0 ? margin / flockEggs : 0,
+      marginPerEgg: FarmAnalytics.marginPerEgg(
+        revenue: revenue,
+        totalCost: totalCost,
+        totalEggs: flockEggs,
+      ),
       marginPercent: marginPercent,
       totalEggs: flockEggs,
       classification: classification,
-      feed: feed,
+      revenueIsEstimated: revenueIsEstimated,
+      feed: feedCostOf(
+          feedReceived.where((r) => range.contains(r.date) && r.flockId == flock.id)),
     );
   }
 
@@ -1147,7 +1327,11 @@ class FlockProfitability {
     required List<FeedReceivedModel> feedReceived,
     required List<ExpenseModel> expenses,
     required DateRange range,
-    required double pricePerEgg,
+    List<MedicationModel> medications = const [],
+    List<StockAdjustment> stockAdjustments = const [],
+    Map<String, double> inventoryUnitPrices = const {},
+    double pricePerEgg = 0,
+    Map<String, OpeningBalanceModel> openingBalances = const {},
   }) {
     final totalFarmEggs = eggs
         .where((e) => range.contains(e.date))
@@ -1161,9 +1345,15 @@ class FlockProfitability {
         payments: payments,
         feedReceived: feedReceived,
         expenses: expenses,
+        medications: medications,
+        stockAdjustments: stockAdjustments,
+        inventoryUnitPrices: inventoryUnitPrices,
         range: range,
         pricePerEgg: pricePerEgg,
         totalFarmEggs: totalFarmEggs,
+        // م11: الرصيد الافتتاحي لكل قطيع على حدة، وإلا صار الرقم التراكمي
+        // لقطيع واحد يظهر في كل القطعان.
+        openingBalance: openingBalances[flock.id],
       );
     }).toList()
       ..sort((a, b) => b.estimatedMargin.compareTo(a.estimatedMargin));
@@ -1182,6 +1372,11 @@ class FarmProfitability {
   final double outstanding; // المستحق
   final double feedCost; // تكلفة العلف (السعر × الكمية)
   final double expensesCost; // المصروفات المتنوعة
+
+  /// تكلفة الأدوية بسعرها الحقيقي (`MedicationModel.cost` أو سعر المخزون).
+  /// كانت صفراً في كل تقارير المزرعة قبل م4.
+  final double medicationCost;
+
   final double totalCost;
   final double margin; // الربح = الإيرادات − المصاريف
   final double marginPercent;
@@ -1201,6 +1396,7 @@ class FarmProfitability {
     required this.totalCost,
     required this.margin,
     required this.marginPercent,
+    this.medicationCost = 0,
     this.feed = const FeedCost(0, 0, 0),
   });
 
@@ -1225,6 +1421,9 @@ class FarmProfitability {
     required List<ExpenseModel> expenses,
     required DateRange range,
     List<RevenueModel> otherRevenue = const [],
+    List<MedicationModel> medications = const [],
+    List<StockAdjustment> stockAdjustments = const [],
+    Map<String, double> inventoryUnitPrices = const {},
   }) {
     final invoiceByDispatch = <String, double>{};
     var collected = 0.0;
@@ -1251,15 +1450,20 @@ class FarmProfitability {
 
     final feed =
         feedCostOf(feedReceived.where((r) => range.contains(r.date)));
-    final feedCost = feed.cost;
 
-    final expensesCost = expenses
-        .where((e) => range.contains(e.date))
-        .fold<double>(0, (s, e) => s + e.amount);
+    // م4: محرّك التكلفة الموحّد — نفس الأرقام التي تعرضها شاشة القطيع،
+    // فلا يظهر «ربح المزرعة» أكبر من مجموع أرباح قطعانها بلا تفسير.
+    final cost = FlockCostCalculator.calculateFarm(
+      feedReceived: feedReceived.where((r) => range.contains(r.date)),
+      expenses: expenses.where((e) => range.contains(e.date)),
+      medications: medications.where((m) => range.contains(m.date)),
+      stockAdjustments: stockAdjustments,
+      inventoryUnitPrices: inventoryUnitPrices,
+    );
 
-    final totalCost = feedCost + expensesCost;
+    final totalCost = cost.totalCost;
     final margin = revenue - totalCost;
-    final marginPercent = revenue > 0 ? (margin / revenue * 100).toDouble() : 0.0;
+    final marginPercent = FarmAnalytics.percentOf(part: margin, whole: revenue);
 
     return FarmProfitability(
       revenue: revenue,
@@ -1267,8 +1471,9 @@ class FarmProfitability {
       invoicedDispatches: invoiceByDispatch.length,
       collected: collected,
       outstanding: outstanding,
-      feedCost: feedCost,
-      expensesCost: expensesCost,
+      feedCost: cost.feedCost,
+      expensesCost: cost.expensesCost,
+      medicationCost: cost.medicationCost,
       totalCost: totalCost,
       margin: margin,
       feed: feed,
@@ -1436,14 +1641,19 @@ List<ProductionAnomaly> detectProductionAnomalies({
   for (int i = 7; i < sorted.length; i++) {
     // 7-day average before this day
     final window = sorted.sublist(i - 7, i);
-    final avg7Day =
-        window.fold<int>(0, (s, e) => s + e.totalEggs) / 7;
+    final avg7Day = FarmAnalytics.perDay(
+      total: window.fold<int>(0, (s, e) => s + e.totalEggs),
+      days: 7,
+    );
     final today = sorted[i];
 
     if (avg7Day <= 0 || birdCount <= 0) continue;
 
-    final avgRate = avg7Day / birdCount * 100;
-    final todayRate = today.totalEggs / birdCount * 100;
+    // m4: نفس معادلة نسبة الإنتاج المستخدمة في كل الشاشات (مصدر واحد).
+    final avgRate =
+        FarmAnalytics.productionRate(eggs: avg7Day.round(), birdCount: birdCount);
+    final todayRate = FarmAnalytics.productionRate(
+        eggs: today.totalEggs, birdCount: birdCount);
     final drop = avgRate - todayRate;
 
     if (drop >= criticalThreshold) {

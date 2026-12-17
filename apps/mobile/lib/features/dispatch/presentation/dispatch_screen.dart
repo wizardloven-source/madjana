@@ -202,21 +202,25 @@ class _DispatchScreenState extends ConsumerState<DispatchScreen> {
   Future<void> _sendApprovalRequest({
     required String farmId,
     required int stock,
+    String? workerId,
   }) async {
     try {
       // offline-first: حفظ محلي في طابور المزامنة بدل إدراج سحابي مباشر
       final request = DispatchRequestModel(
         farmId: farmId,
-        customerId: _selectedCustomerId!,
-        requestedCartons: _cartons,
-        requestedTrays: _trays,
+        flockId: _selectedFlockId,
+        customerId: _selectedCustomerId,
+        cartons: _cartons,
+        trays: _trays,
+        stockEggs: stock,
+        workerId: workerId,
         notes: _notesController.text.trim().isEmpty
             ? null
             : _notesController.text.trim(),
-        status: 'pending',
+        status: DispatchRequestModel.statusPending,
         createdAt: DateTime.now(),
       );
-      await ref.read(dispatchRequestDaoProvider).insert(request     );
+      await ref.read(dispatchRequestDaoProvider).insert(request);
       // مزامنة غير متزامنة — يبقى في الطابور عند انقطاع الاتصال ويُزامَن لاحقاً
       unawaited(ref.read(syncProvider.notifier).syncNow());
       if (!mounted) return;
@@ -269,7 +273,8 @@ class _DispatchScreenState extends ConsumerState<DispatchScreen> {
         requested: _totalEggs,
       );
       if (sendRequest == true) {
-        await _sendApprovalRequest(farmId: farmId, stock: stock);
+        await _sendApprovalRequest(
+            farmId: farmId, stock: stock, workerId: user.uid);
       }
       return; // لا حفظ في الحالتين — يحتاج موافقة أو إلغاء
     }
@@ -295,6 +300,9 @@ class _DispatchScreenState extends ConsumerState<DispatchScreen> {
         _selectedCustomerId = null;
         _notesController.clear();
       });
+      // رفع فوري بعد الحفظ — بدونه يبقى السجل «في الانتظار» حتى 30 ثانية
+      // (المؤقت الدوري)، فيقرأه العامل على أنه فشل. انظر egg_production_screen.
+      unawaited(ref.read(syncProvider.notifier).syncAfterWrite());
     } else {
       _showError(result.error ?? 'فشل الحفظ');
     }

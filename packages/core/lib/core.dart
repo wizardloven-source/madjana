@@ -2,6 +2,7 @@ library core;
 
 // الخطأ
 export 'src/errors/sync_failure.dart';
+export 'src/errors/operation_failure.dart';
 export 'src/errors/arabic_error_message.dart';
 
 // الثوابت
@@ -44,6 +45,8 @@ export 'src/utils/formatters.dart';
 export 'src/utils/farm_analytics.dart';
 export 'src/services/phase1_analytics.dart';
 export 'src/services/flock_cost_calculator.dart';
+export 'src/services/unit_cost_calculator.dart';
+export 'src/services/opening_balance_audit.dart';
 
 // واجهات المستودعات
 export 'src/repositories/auth_repository.dart';

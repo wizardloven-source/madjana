@@ -40,11 +40,12 @@ final productionKpiProvider = FutureProvider.autoDispose
       .fold<int>(0, (s, f) => s + (counts[f.id] ?? f.currentCount));
 
   // م11: وضع «فترة» يُصفِّر الأرصدة الافتتاحية؛ وضع «تراكمي» يحسبها كاملة.
+  // م4: الجمع من `OpeningBalanceTotals` — نقطة واحدة تحكم شرط الوضع.
   final openingBalances =
       await ref.read(openingBalanceRepositoryProvider).getForFarm(params.farmId);
-  final openingEggsTotal = params.range.mode == ReportMode.cumulative
-      ? openingBalances.fold<int>(0, (s, b) => s + b.eggsProduced)
-      : 0;
+  final openingEggsTotal =
+      OpeningBalanceTotals.sum(openingBalances, mode: params.range.mode)
+          .eggsProduced;
 
   return ProductionKpi.calculate(
     records: eggs,
@@ -75,9 +76,9 @@ final mortalityKpiProvider = FutureProvider.autoDispose
   // م11: P0 opening-balance mortality — صفر عند «فترة»، كاملة عند «تراكمي».
   final openingBalances =
       await ref.read(openingBalanceRepositoryProvider).getForFarm(params.farmId);
-  final openingMortalityTotal = params.range.mode == ReportMode.cumulative
-      ? openingBalances.fold<int>(0, (s, b) => s + b.mortalityCount)
-      : 0;
+  final openingMortalityTotal =
+      OpeningBalanceTotals.sum(openingBalances, mode: params.range.mode)
+          .mortalityCount;
 
   return MortalityKpi.calculate(
     records: mortality,

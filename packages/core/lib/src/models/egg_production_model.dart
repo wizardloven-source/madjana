@@ -27,6 +27,19 @@ class EggProductionModel {
   /// الإصدار السابق عند التزامن (يُستخدم فقط عند الإرسال، لا يُخزن في قاعدة البيانات)
   final int? previousVersion;
 
+  /// حالة المراجعة — يضبطها الخادم فقط (قراءة فقط على العميل).
+  /// 'pending' | 'approved' | 'returned'
+  final String reviewStatus;
+
+  /// ملاحظة المراجع (عند الإرجاع)
+  final String? reviewNote;
+
+  /// وقت المراجعة (من الخادم)
+  final DateTime? reviewedAt;
+
+  /// معرّف من راجع السجل (من الخادم)
+  final String? reviewedBy;
+
   const EggProductionModel({
     this.id,
     required this.farmId,
@@ -45,6 +58,10 @@ class EggProductionModel {
     this.sectionNo,
     this.version = 1,
     this.previousVersion,
+    this.reviewStatus = 'pending',
+    this.reviewNote,
+    this.reviewedAt,
+    this.reviewedBy,
   });
 
   /// الإجمالي محسوب تلقائياً
@@ -87,6 +104,13 @@ class EggProductionModel {
           ? DateTime.parse(json['updated_at'] as String)
           : null,
       version: json['version'] as int? ?? 1,
+      // ═══ حالة المراجعة — قراءة فقط من الخادم (لا تُرسل أبداً) ═══
+      reviewStatus: (json['review_status'] as String?) ?? 'pending',
+      reviewNote: json['review_note'] as String?,
+      reviewedAt: json['reviewed_at'] != null
+          ? DateTime.tryParse(json['reviewed_at'] as String)
+          : null,
+      reviewedBy: json['reviewed_by'] as String?,
     );
   }
 
@@ -122,6 +146,10 @@ class EggProductionModel {
     SyncStatus? syncStatus,
     int? version,
     int? previousVersion,
+    String? reviewStatus,
+    String? reviewNote,
+    DateTime? reviewedAt,
+    String? reviewedBy,
   }) {
     return EggProductionModel(
       id: id ?? this.id,
@@ -141,6 +169,10 @@ class EggProductionModel {
       updatedAt: updatedAt ?? this.updatedAt,
       version: version ?? this.version,
       previousVersion: previousVersion ?? this.previousVersion,
+      reviewStatus: reviewStatus ?? this.reviewStatus,
+      reviewNote: reviewNote ?? this.reviewNote,
+      reviewedAt: reviewedAt ?? this.reviewedAt,
+      reviewedBy: reviewedBy ?? this.reviewedBy,
     );
   }
 }

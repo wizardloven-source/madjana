@@ -13,6 +13,7 @@ import 'features/feed_received/presentation/feed_received_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/medications/presentation/medications_screen.dart';
 import 'features/mortality/presentation/mortality_screen.dart';
+import 'features/my_day/presentation/my_day_screen.dart';
 import 'features/notes/presentation/notes_screen.dart';
 import 'features/notifications/presentation/notifications_screen.dart';
 import 'features/payments/presentation/payments_screen.dart';
@@ -25,6 +26,7 @@ import 'features/splash/presentation/splash_screen.dart';
 import 'features/sync_center/sync_center_screen.dart';
 import 'features/analytics/presentation/analytics_screen.dart';
 import 'shared/widgets/role_gate.dart';
+import 'shared/widgets/failure_listener.dart';
 
 /// التطبيق الرئيسي
 class PoultryApp extends ConsumerWidget {
@@ -37,6 +39,7 @@ class PoultryApp extends ConsumerWidget {
     return MaterialApp(
       title: 'YAseen Farm',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: appScaffoldMessengerKey,
       theme: AppTheme.lightTheme(),
       darkTheme: AppTheme.darkTheme(),
       themeMode: isDarkMode ? ThemeMode.dark : ThemeMode.light,
@@ -47,11 +50,18 @@ class PoultryApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      // يستهلك حالات الفشل الصريحة من طبقة البيانات ويعرضها للمستخدم
+      // بدل أن تبقى في سجل التصحيح فقط (م4).
+      builder: (context, child) =>
+          FailureListener(child: child ?? const SizedBox.shrink()),
       // بوابة الجذر: شاشة انتظار أثناء استرجاع الجلسة ثم التوجيه
       home: const _SplashThenRootGate(),
       routes: {
         '/login': (_) => const LoginScreen(),
         '/home': (_) => const HomeScreen(),
+        // «يوميّاتي»: عرض مجمّع ليوم العامل — متاح للعامل والمدير معاً،
+        // فلا يُغلَّف بـ ManagerGate.
+        '/my-day': (_) => const MyDayScreen(),
         '/notes': (_) => const NotesScreen(),
         '/notifications': (_) => const NotificationsScreen(),
         '/egg-production': (_) => const EggProductionScreen(),

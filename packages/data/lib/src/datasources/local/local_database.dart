@@ -15,7 +15,7 @@ import 'package:path/path.dart';
 class LocalDatabase {
   static Database? _database;
   static const String _dbName = 'poultry_farm.db';
-  static const int _dbVersion = 31;
+  static const int _dbVersion = 35;
 
   /// مسار ثابت لم يتغير حسب دليل العمل (يُعيّن على منصة سطح المكتب
   /// في main() ليكون موقعاً موحّداً على مستوى المستخدم)
@@ -140,7 +140,12 @@ class LocalDatabase {
         version INTEGER DEFAULT 1,
         deleted_at TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        review_status TEXT DEFAULT 'pending',
+        review_note TEXT,
+        reviewed_at TEXT,
+        reviewed_by TEXT,
+        pending_image_path TEXT
       )
     ''');
 
@@ -161,7 +166,18 @@ class LocalDatabase {
         version INTEGER DEFAULT 1,
         deleted_at TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        review_status TEXT DEFAULT 'pending',
+        review_note TEXT,
+        reviewed_at TEXT,
+        reviewed_by TEXT,
+        -- ═══ PHASE 4 ═══
+        -- كان هذا العمود يُضاف في ترقية v35 فقط. القاعدة الجديدة تُنشأ مباشرة
+        -- بالإصدار 35 فلا تمرّ بالترقية، فيبقى الجدول بلا عمود، ويفشل
+        -- setPendingImagePath وgetPendingImageUploads على أي تثبيت جديد —
+        -- أي أن مسار «إعادة محاولة رفع الصور» لم يكن يعمل إلا لمن رقّى
+        -- من إصدار أقدم. العمود محلي بالكامل ولا يُرسل في المزامنة الصاعدة.
+        pending_image_path TEXT
       )
     ''');
 
@@ -180,7 +196,11 @@ class LocalDatabase {
         version INTEGER DEFAULT 1,
         deleted_at TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        review_status TEXT DEFAULT 'pending',
+        review_note TEXT,
+        reviewed_at TEXT,
+        reviewed_by TEXT
       )
     ''');
 
@@ -538,16 +558,26 @@ CREATE TABLE inventory_items (
       )
     ''');
 
-    // جدول طلبات التخريج
+    // جدول طلبات التخريج (approvals)
+    // الأعمدة موحّدة مع جدول الخادم dispatch_requests لتمكين المزامنة.
     await db.execute('''
       CREATE TABLE dispatch_requests (
         id TEXT PRIMARY KEY,
         farm_id TEXT NOT NULL,
-        customer_id TEXT NOT NULL,
-        requested_cartons INTEGER NOT NULL DEFAULT 0,
-        requested_trays INTEGER NOT NULL DEFAULT 0,
+        flock_id TEXT,
+        customer_id TEXT,
+        cartons INTEGER NOT NULL DEFAULT 0,
+        trays INTEGER NOT NULL DEFAULT 0,
+        total_eggs INTEGER NOT NULL DEFAULT 0,
+        stock_eggs INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'pending',
+        worker_id TEXT,
         notes TEXT,
-        status TEXT DEFAULT 'pending',
+        decided_at TEXT,
+        decided_by TEXT,
+        sync_status TEXT DEFAULT 'pending',
+        version INTEGER NOT NULL DEFAULT 1,
+        deleted_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT
       )
@@ -567,7 +597,9 @@ CREATE TABLE inventory_items (
         mortality_count INTEGER DEFAULT 0,
         total_payments REAL DEFAULT 0,
         total_revenues REAL DEFAULT 0,
-        sections TEXT
+        sections TEXT,
+        is_aggregated INTEGER DEFAULT 0,
+        as_of_date TEXT
       )
     ''');
 
@@ -839,11 +871,20 @@ CREATE TABLE inventory_items (
             CREATE TABLE IF NOT EXISTS dispatch_requests (
               id TEXT PRIMARY KEY,
               farm_id TEXT NOT NULL,
-              customer_id TEXT NOT NULL,
-              requested_cartons INTEGER NOT NULL DEFAULT 0,
-              requested_trays INTEGER NOT NULL DEFAULT 0,
+              flock_id TEXT,
+              customer_id TEXT,
+              cartons INTEGER NOT NULL DEFAULT 0,
+              trays INTEGER NOT NULL DEFAULT 0,
+              total_eggs INTEGER NOT NULL DEFAULT 0,
+              stock_eggs INTEGER NOT NULL DEFAULT 0,
+              status TEXT NOT NULL DEFAULT 'pending',
+              worker_id TEXT,
               notes TEXT,
-              status TEXT DEFAULT 'pending',
+              decided_at TEXT,
+              decided_by TEXT,
+              sync_status TEXT DEFAULT 'pending',
+              version INTEGER NOT NULL DEFAULT 1,
+              deleted_at TEXT,
               created_at TEXT NOT NULL,
               updated_at TEXT
             )
@@ -890,7 +931,9 @@ CREATE TABLE inventory_items (
               mortality_count INTEGER DEFAULT 0,
               total_payments REAL DEFAULT 0,
               total_revenues REAL DEFAULT 0,
-              sections TEXT
+              sections TEXT,
+              is_aggregated INTEGER DEFAULT 0,
+              as_of_date TEXT
             )
           ''');
     }
@@ -1228,6 +1271,143 @@ CREATE TABLE inventory_items (
         await db.execute(
             'ALTER TABLE inventory_items ADD COLUMN system_key TEXT');
       }
+      await db.insert(
+        'local_schema_meta',
+        {'key': 'schema_version', 'value': '$_dbVersion'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+
+    // v32: توحيد جدول طلبات التخريج مع الخادم + أعمدة المزامنة.
+    //  • requested_cartons/requested_trays → cartons/trays (أسماء الخادم)
+    //  • أعمدة جديدة: flock_id, worker_id, total_eggs, stock_eggs,
+    //    decided_at, decided_by, notes (كان موجوداً), sync_status, version,
+    //    deleted_at — لازمة لعمل push/pull وحلّ الحذف المرحلي.
+    // كل خطوة محروسة بـ _columnExists حتى تكون الترقية قابلة لإعادة التنفيذ.
+    if (oldVersion < 32) {
+      const table = 'dispatch_requests';
+      if (await _tableExists(db, table)) {
+        // 1) إعادة تسمية الأعمدة القديمة إلى أسماء الخادم (SQLite ≥ 3.25).
+        if (await _columnExists(db, table, 'requested_cartons') &&
+            !await _columnExists(db, table, 'cartons')) {
+          await db.execute(
+              'ALTER TABLE $table RENAME COLUMN requested_cartons TO cartons');
+        }
+        if (await _columnExists(db, table, 'requested_trays') &&
+            !await _columnExists(db, table, 'trays')) {
+          await db.execute(
+              'ALTER TABLE $table RENAME COLUMN requested_trays TO trays');
+        }
+
+        // 2) الأعمدة الجديدة — تُضاف واحداً واحداً بحسب الغياب.
+        const newColumns = <String, String>{
+          'flock_id': 'TEXT',
+          'customer_id': 'TEXT',
+          'cartons': 'INTEGER NOT NULL DEFAULT 0',
+          'trays': 'INTEGER NOT NULL DEFAULT 0',
+          'total_eggs': 'INTEGER NOT NULL DEFAULT 0',
+          'stock_eggs': 'INTEGER NOT NULL DEFAULT 0',
+          'worker_id': 'TEXT',
+          'notes': 'TEXT',
+          'decided_at': 'TEXT',
+          'decided_by': 'TEXT',
+          'sync_status': "TEXT DEFAULT 'pending'",
+          'version': 'INTEGER NOT NULL DEFAULT 1',
+          'deleted_at': 'TEXT',
+        };
+        for (final entry in newColumns.entries) {
+          if (!await _columnExists(db, table, entry.key)) {
+            await db.execute(
+                'ALTER TABLE $table ADD COLUMN ${entry.key} ${entry.value}');
+          }
+        }
+
+        // 3) تعبئة total_eggs للصفوف القديمة (كرتون = 360، صحن = 30).
+        try {
+          await db.execute('''
+                UPDATE $table
+                   SET total_eggs = (COALESCE(cartons, 0) * 360)
+                                  + (COALESCE(trays, 0) * 30)
+                 WHERE COALESCE(total_eggs, 0) = 0
+                   AND (COALESCE(cartons, 0) > 0 OR COALESCE(trays, 0) > 0)
+              ''');
+        } on Exception catch (e) {
+          debugPrint('madjana: migration v32 backfill total_eggs: $e');
+        }
+      }
+
+      await db.insert(
+        'local_schema_meta',
+        {'key': 'schema_version', 'value': '$_dbVersion'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    // v33: تمييز الأرصدة الافتتاحية الإجمالية (بلا تواريخ) عن الحركات اليومية
+    if (oldVersion < 33) {
+      const table = 'opening_balances';
+      if (await _tableExists(db, table)) {
+        // العمودان محليان فقط — الخادم لا يعرفهما، ولا يُرسلان في المزامنة
+        // (انظر OpeningBalanceDao._syncPayload).
+        if (!await _columnExists(db, table, 'is_aggregated')) {
+          await db.execute(
+              'ALTER TABLE $table ADD COLUMN is_aggregated INTEGER DEFAULT 0');
+        }
+        if (!await _columnExists(db, table, 'as_of_date')) {
+          await db
+              .execute('ALTER TABLE $table ADD COLUMN as_of_date TEXT');
+        }
+      }
+
+      await db.insert(
+        'local_schema_meta',
+        {'key': 'schema_version', 'value': '$_dbVersion'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+
+    // v34: حالة المراجعة للسجلات اليومية (تُملأ من الخادم فقط، قراءة فقط محلياً)
+    if (oldVersion < 34) {
+      // الأعمدة الأربعة موجودة على الخادم، ولا يُرسل أي منها في المزامنة
+      // الصاعدة — تُكتب محلياً من pull فقط.
+      const reviewColumns = <String, String>{
+        'review_status': "TEXT DEFAULT 'pending'",
+        'review_note': 'TEXT',
+        'reviewed_at': 'TEXT',
+        'reviewed_by': 'TEXT',
+      };
+      for (final table in const [
+        'egg_production',
+        'mortality',
+        'feed_consumption',
+      ]) {
+        if (await _tableExists(db, table)) {
+          for (final entry in reviewColumns.entries) {
+            if (!await _columnExists(db, table, entry.key)) {
+              await db.execute(
+                  'ALTER TABLE $table ADD COLUMN ${entry.key} ${entry.value}');
+            }
+          }
+        }
+      }
+
+      await db.insert(
+        'local_schema_meta',
+        {'key': 'schema_version', 'value': '$_dbVersion'},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+
+    // v35: مسار الصورة المحلية المعلّقة لسجل النفوق.
+    // فشل رفع صورة النافق كان يعني فقدانها نهائياً (لا طابور رفع ولا عمود
+    // يحفظ المسار). هذا العمود محلي بالكامل ولا يُرسل في المزامنة الصاعدة.
+    if (oldVersion < 35) {
+      if (await _tableExists(db, 'mortality')) {
+        if (!await _columnExists(db, 'mortality', 'pending_image_path')) {
+          await db.execute(
+              'ALTER TABLE mortality ADD COLUMN pending_image_path TEXT');
+        }
+      }
+
       await db.insert(
         'local_schema_meta',
         {'key': 'schema_version', 'value': '$_dbVersion'},

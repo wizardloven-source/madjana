@@ -39,6 +39,11 @@ class NotificationRepositoryImpl implements NotificationRepository {
           .timeout(const Duration(seconds: 10));
     } catch (e) {
       debugPrint('madjana: sendNotification failed: $e');
+      // كان الفشل صامتاً تماماً: المستخدم يظنّ أن التنبيه أُرسل. الآن يُبلَّغ
+      // صراحةً (لا رمي — إرسال التنبيه غير حرج ولا يُفشل مسار الحفظ).
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('إرسال التنبيه', e),
+      );
     }
   }
 
@@ -49,6 +54,9 @@ class NotificationRepositoryImpl implements NotificationRepository {
           .timeout(const Duration(seconds: 8));
     } catch (e) {
       debugPrint('madjana: deleteNotification failed: $e');
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف التنبيه', e),
+      );
     }
   }
 
@@ -59,6 +67,9 @@ class NotificationRepositoryImpl implements NotificationRepository {
           .timeout(const Duration(seconds: 8));
     } catch (e) {
       debugPrint('madjana: toggleNotification failed: $e');
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('تغيير حالة التنبيه', e),
+      );
     }
   }
 }

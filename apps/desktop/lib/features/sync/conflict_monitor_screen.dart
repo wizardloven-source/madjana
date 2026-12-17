@@ -50,6 +50,28 @@ class _ConflictMonitorScreenState extends ConsumerState<ConflictMonitorScreen> {
     }
   }
 
+  /// يستخرج `farm_id` من حمولة الصراع، ويُفشل الحلّ صراحةً إن لم يجده.
+  ///
+  /// كان `serverData!['farm_id'] as String? ?? ''` يبني سجلاً بمدجنة فارغة.
+  /// الخادم يُرشّح بالمدجنة فلا تُطبَّق العملية، لكن الشاشة تُظهر «تم حل
+  /// التعارض بنجاح» — نجاح كاذب. الاستثناء يصل إلى catch فيظهر السبب الحقيقي.
+  String _requireFarmId(ConflictModel conflict, Map<String, dynamic> payload,
+      String sourceLabel) {
+    final fromPayload = (payload['farm_id'] ?? '').toString().trim();
+    if (fromPayload.isNotEmpty) return fromPayload;
+
+    final other = identical(payload, conflict.clientData)
+        ? conflict.serverData
+        : conflict.clientData;
+    final fromOther = (other?['farm_id'] ?? '').toString().trim();
+    if (fromOther.isNotEmpty) return fromOther;
+
+    throw StateError(
+      'بيانات $sourceLabel للتعارض ${conflict.tableName}/${conflict.recordId} '
+      'لا تحمل farm_id — لا يمكن إعادة الإرسال إلى مدجنة غير معروفة',
+    );
+  }
+
   Future<void> _resolveConflict(String conflictId, String resolution) async {
     setState(() => _resolving = true);
     try {
@@ -63,7 +85,7 @@ class _ConflictMonitorScreenState extends ConsumerState<ConflictMonitorScreen> {
         if (conflict != null && conflict.serverData != null) {
           await syncRepo.queueChange(
             SyncChangeModel(
-              farmId: conflict.serverData!['farm_id'] as String? ?? '',
+              farmId: _requireFarmId(conflict, conflict.serverData!, 'السيرفر'),
               tableName: conflict.tableName,
               recordId: conflict.recordId,
               operation: SyncOperation.update,
@@ -80,7 +102,7 @@ class _ConflictMonitorScreenState extends ConsumerState<ConflictMonitorScreen> {
         if (conflict != null) {
           await syncRepo.queueChange(
             SyncChangeModel(
-              farmId: conflict.clientData['farm_id'] as String? ?? '',
+              farmId: _requireFarmId(conflict, conflict.clientData, 'الجهاز'),
               tableName: conflict.tableName,
               recordId: conflict.recordId,
               operation: SyncOperation.update,
@@ -100,7 +122,7 @@ class _ConflictMonitorScreenState extends ConsumerState<ConflictMonitorScreen> {
           if (conflict != null && conflict.serverData != null) {
             await syncRepo.queueChange(
               SyncChangeModel(
-                farmId: conflict.serverData!['farm_id'] as String? ?? '',
+                farmId: _requireFarmId(conflict, conflict.serverData!, 'السيرفر'),
                 tableName: conflict.tableName,
                 recordId: conflict.recordId,
                 operation: SyncOperation.update,

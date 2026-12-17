@@ -5,6 +5,7 @@ import 'package:core/core.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../datasources/local/local_database.dart';
+import '../datasources/local/daos/expense_dao.dart';
 
 /// تنفيذ مستودع المزامنة (المرحلة 2)
 class SyncRepositoryImpl implements SyncRepository {
@@ -22,7 +23,7 @@ class SyncRepositoryImpl implements SyncRepository {
     required dynamic medicationDao,
     required dynamic customerDao,
     required dynamic paymentDao,
-    required dynamic expenseDao,
+    ExpenseDao? expenseDao,
     required dynamic syncQueueDao,
     required dynamic remoteEgg,
     required dynamic remoteMortality,
@@ -41,8 +42,12 @@ class SyncRepositoryImpl implements SyncRepository {
     final db = await LocalDatabase.database;
     final now = DateTime.now().toIso8601String();
     final filterByFarm = farmId != null && farmId.trim().isNotEmpty;
+    
+    // ✅ تحسين الأداء: تحديد الأعمدة المطلوبة فقط بدلاً من SELECT *
     final results = await db.rawQuery('''
-      SELECT * FROM sync_queue
+      SELECT operation_id, farm_id, table_name, record_id, action, 
+             created_at, user_id, payload, status, attempts, last_error
+      FROM sync_queue
       WHERE status = 'pending'
         AND (next_retry_at IS NULL OR next_retry_at <= ?)
         ${filterByFarm ? "AND (farm_id IS NULL OR farm_id = ?)" : ""}
@@ -165,13 +170,17 @@ class SyncRepositoryImpl implements SyncRepository {
     'payments',
     'revenue',
     'stock_adjustments',
+    'dispatch_requests',
   };
 
   @override
   Future<List<SyncChangeModel>> getQueueItems({int limit = 100}) async {
     final db = await LocalDatabase.database;
+    // ✅ تحسين الأداء: تحديد الأعمدة المطلوبة فقط
     final results = await db.rawQuery('''
-      SELECT * FROM sync_queue
+      SELECT operation_id, farm_id, table_name, record_id, action,
+             created_at, user_id, payload, status, attempts, last_error
+      FROM sync_queue
       ORDER BY created_at DESC
       LIMIT ?
     ''', [limit]);
@@ -212,6 +221,19 @@ class SyncRepositoryImpl implements SyncRepository {
             ? change.farmId
             : await LocalDatabase.getActiveFarmId());
 
+    // farm_id فارغ ليس تفصيلاً شكلياً: الدالة الخادمية تُرشّح السجلات
+    // بالمدجنة، فعملية بلا farm_id إمّا تُرفض أو — الأسوأ — تُنسب لمدجنة
+    // خاطئة. كان الفارغ يُكتب ساكناً (`?? ''`) فلا يعلم أحد حتى يضيع السجل.
+    // الآن نرمي استثناءً صريحاً: الحفظ المحلي تمّ مسبقاً، والاستثناء يظهر في
+    // سجل الأخطاء بدل ضياع صامت.
+    if (farmId.toString().trim().isEmpty) {
+      throw StateError(
+        'madjana: لا يمكن جدولة ${change.tableName}/${change.recordId} '
+        'للمزامنة بلا farm_id (لا في الحمولة ولا في النموذج ولا في المزرعة '
+        'النشطة)',
+      );
+    }
+
     final row = <String, dynamic>{
       'id': operationId,
       'operation_id': operationId,
@@ -224,10 +246,8 @@ class SyncRepositoryImpl implements SyncRepository {
       'status': change.status.name,
       'created_at': change.changedAt.toIso8601String(),
       'updated_at': DateTime.now().toIso8601String(),
+      'farm_id': farmId,
     };
-    if (farmId.toString().trim().isNotEmpty) {
-      row['farm_id'] = farmId;
-    }
     await db.insert('sync_queue', row);
   }
 
@@ -271,14 +291,68 @@ class SyncRepositoryImpl implements SyncRepository {
     ''', [errorMessage, attempts, DateTime.now().toIso8601String(), id]);
   }
 
+  /// تثبيت صراع إصدار على عمليةٍ في الطابور **وتسجيله** في جدول `conflicts`.
+  ///
+  /// قبل هذا التعديل كان الدالة تُحدّث `sync_queue` فقط. النتيجة: عملية تصل
+  /// من دالة النشر بحالة `conflict` كانت تبقى في الطابور بلا أي صفّ في
+  /// `conflicts`، وشاشة «تعارضات المزامنة» على سطح المكتب تقرأ `conflicts`
+  /// وحدها — فتعرض «لا توجد تعارضات معلقة» بينما يوجد تعارض حقيقي لا يمكن
+  /// للمستخدم رؤيته أو حلّه. أي أن الصراع كان يُسجَّل في مكان لا يقرأه أحد.
+  ///
+  /// الصفّ يُكتب بـ`ConflictAlgorithm.replace` على مفتاح `operation_id` كي
+  /// تكون إعادة الصراع نفسه (بعد محاولة يدوية) تحديثاً لصفّه لا صفّاً جديداً.
   @override
-  Future<void> markAsConflict(String id) async {
+  Future<void> markAsConflict(
+    String id, {
+    String? tableName,
+    String? recordId,
+    Map<String, dynamic>? clientPayload,
+    Map<String, dynamic>? serverPayload,
+    String? message,
+  }) async {
     final db = await LocalDatabase.database;
+    final now = DateTime.now().toIso8601String();
+    final errorText = (message == null || message.trim().isEmpty)
+        ? 'version conflict on update'
+        : message.trim();
+
     await db.rawUpdate('''
       UPDATE sync_queue
-      SET status = 'conflict', last_error = 'conflict', updated_at = ?
+      SET status = 'conflict',
+          last_error = ?,
+          last_error_code = 'CONFLICT',
+          next_retry_at = NULL,
+          updated_at = ?
       WHERE id = ?
-    ''', [DateTime.now().toIso8601String(), id]);
+    ''', [errorText, now, id]);
+
+    // بلا اسم جدول أو معرّف سجل لا يمكن بناء صفّ صراع مفهوم؛ نسجّل السبب
+    // بدل إدخال صفّ ناقص يظهر في الشاشة بلا معنًى.
+    final resolvedTable = (tableName ?? '').trim();
+    final resolvedRecord = (recordId ?? '').trim();
+    if (resolvedTable.isEmpty || resolvedRecord.isEmpty) {
+      debugPrint(
+          'madjana: markAsConflict($id) بلا table_name/record_id — لم يُسجَّل صفّ صراع');
+      return;
+    }
+
+    await db.insert(
+      'conflicts',
+      {
+        'id': id,
+        'table_name': resolvedTable,
+        'record_id': resolvedRecord,
+        'client_data': jsonEncode(clientPayload ?? const <String, dynamic>{}),
+        'server_data': jsonEncode(serverPayload ?? const <String, dynamic>{}),
+        'status': 'pending',
+        'suggested_action': null,
+        'resolution': null,
+        'created_at': now,
+        'resolved_at': null,
+        'ignored_at': null,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   /// «متخطّى» في الخادم تعني: السجل غير موجود أو لا ينتمي لهذه المزرعة،
@@ -344,10 +418,20 @@ class SyncRepositoryImpl implements SyncRepository {
   @override
   Future<int> getConflictCount() async {
     final db = await LocalDatabase.database;
-    final result = await db.rawQuery(
+    // العدّ من المصدرين: الطابور وجدول الصراعات. كان العدّ من `sync_queue`
+    // وحده، فصفوف الصراع التي يكتبها _handleOCCConflict قد تبقى معلّقة في
+    // `conflicts` بعد إعادة جدولة العملية (فيصبح الطابور `pending` بلا صراع
+    // ظاهر) — أو العكس. نأخذ الأكبر لأن الرقم يُعرَض كتنبيه «تحتاج تدخلاً»،
+    // وإخفاء صراع حقيقي أخطر من إظهار رقم أكبر بقليل.
+    final queueResult = await db.rawQuery(
       "SELECT COUNT(*) as count FROM sync_queue WHERE status = 'conflict'",
     );
-    return result.first['count'] as int? ?? 0;
+    final conflictsResult = await db.rawQuery(
+      "SELECT COUNT(*) as count FROM conflicts WHERE status = 'pending'",
+    );
+    final queueCount = queueResult.first['count'] as int? ?? 0;
+    final conflictsCount = conflictsResult.first['count'] as int? ?? 0;
+    return queueCount > conflictsCount ? queueCount : conflictsCount;
   }
 
   /// تحديث version السجل في SQLite بعد المزامنة الناجحة
@@ -369,6 +453,7 @@ class SyncRepositoryImpl implements SyncRepository {
         'inventory_items',
         'inventory_transactions',
         'stock_adjustments',
+        'dispatch_requests',
       ];
       if (allowedTables.contains(tableName)) {
         await db.rawUpdate(
@@ -399,6 +484,24 @@ class SyncRepositoryImpl implements SyncRepository {
   Future<int> retryAllFailed() async {
     final db = await LocalDatabase.database;
 
+    // معرّفات العمليات المعلَّقة كصراع قبل إعادة الجدولة: نحتاجها لحذف صفوف
+    // `conflicts` المقابلة بعد نجاح إعادة المحاولة، وإلا بقي الصراع معروضاً
+    // للأبد رغم أن العملية رُفعت فعلاً (صفّ «معلّق» لا يزيله شيء).
+    final conflictedQueueIds = <String>[];
+    try {
+      final conflictRows = await db.query(
+        'sync_queue',
+        columns: ['id'],
+        where: "status = 'conflict'",
+      );
+      for (final row in conflictRows) {
+        final qid = (row['id'] ?? '').toString();
+        if (qid.isNotEmpty) conflictedQueueIds.add(qid);
+      }
+    } catch (e) {
+      debugPrint('retryAllFailed: جمع صفوف الصراع فشل: $e');
+    }
+
     // تصحيح الـ payload للسجلات الفاشلة: استبدال worker_id الفارغ بمعرّف
     // المستخدم الحالي (كان سبب رفض feed_received من كل الأجهزة قبل إصلاح
     // النموذج). يُنفَّذ فقط للسجلات التي تحمل worker_id فارغاً أو مفقوداً.
@@ -407,7 +510,7 @@ class SyncRepositoryImpl implements SyncRepository {
       final failedRows = await db.query(
         'sync_queue',
         columns: ['id', 'table_name', 'payload'],
-        where: "status = 'failed'",
+        where: "status IN ('failed', 'conflict')",
       );
       for (final row in failedRows) {
         final id = row['id'] as String;
@@ -438,12 +541,36 @@ class SyncRepositoryImpl implements SyncRepository {
       debugPrint('retryAllFailed normalize failed: $e');
     }
 
+    // إعادة المحاولة اليدوية تشمل الصراعات أيضاً — وهذا تعارض مقصود مع
+    // `_requeueRetryableFailed` الذي يبقى على 'failed' وحدها.
+    //
+    // السبب: الصراع إصدارٌ قديم لا خطأ شبكة. إعادة المحاولة التلقائية عليه
+    // تعني حلقة صامتة لا تنتهي (نفس الإصدار يُرفض في كل دورة مزامنة كل ٣٠
+    // ثانية، بلا أي تدخل يغيّر النتيجة). أما ضغطة المستخدم اليدوية فهي قرار
+    // واعٍ بعد أن رأى الصراع، فمن حقها إعادة الإرسال — ويبقى الحلّ النهائي
+    // في شاشة التعارضات حيث تُعرض الحمولتان.
     final result = await db.rawUpdate(
       "UPDATE sync_queue SET status = 'pending', attempts = 0, "
       "last_error = NULL, last_error_code = NULL, next_retry_at = NULL, "
-      "updated_at = ? WHERE status = 'failed'",
+      "updated_at = ? WHERE status IN ('failed', 'conflict')",
       [DateTime.now().toIso8601String()],
     );
+
+    // لم تبق العملية صراعاً بعد الآن، فصفّ الصراع المعلّق المقابل لها صار
+    // قديماً. نحذف «المعلّق» فقط: الصفوف المحلولة أو المتجاهَلة سجلٌّ تاريخي
+    // لا يُمحى.
+    for (final qid in conflictedQueueIds) {
+      try {
+        await db.delete(
+          'conflicts',
+          where: "id = ? AND status = 'pending'",
+          whereArgs: [qid],
+        );
+      } catch (e) {
+        debugPrint('retryAllFailed: حذف صفّ الصراع $qid فشل: $e');
+      }
+    }
+
     return result;
   }
 
@@ -455,6 +582,12 @@ class SyncRepositoryImpl implements SyncRepository {
   /// إصلاحها آلياً (صراع دائم أو payload مرفوض)، ونعيد فقط ما يصلح
   /// للرفع مجدداً. تُستدعى قبل كل `syncNow` أو تزامن دوري، فلا تُعلَّق
   /// الشارة الحمراء لعمليةٍ فشلت مرةً واحدة ونجحت لاحقاً.
+  ///
+  /// **لا تشمل `status = 'conflict'` عمداً** (بخلاف [retryAllFailed]):
+  /// الصراع ليس عطلاً عابراً بل إصدارٌ أقدم من نسخة السيرفر، فإعادة إرساله
+  /// تلقائياً كل ٣٠ ثانية تُنتج رفضاً متكرراً بلا أي تغيير في النتيجة —
+  /// حلقة صامتة تُخفي الحاجة إلى تدخل بشري. الصراع يخرج من هذه الحالة إمّا
+  /// بحلٍّ من شاشة التعارضات أو بضغطة مستخدم واعية على «إعادة المحاولة».
   Future<void> _requeueRetryableFailed() async {
     try {
       final db = await LocalDatabase.database;
@@ -523,6 +656,20 @@ class SyncRepositoryImpl implements SyncRepository {
         body: {'records': payload},
       );
 
+      if (response.status == 409) {
+        // OCC VERSION_MISMATCH: انقل العمليات إلى حالة 'conflict' واحفظ
+        // الحمولتين المحلية والخادم في جدول conflicts.
+        await _handleOCCConflict(response, records);
+        return BatchSyncResult(
+          successIds: [],
+          failedIds: [],
+          conflictIds: records
+              .map((r) => r.recordId)
+              .toList(growable: false),
+          errorMessage: 'OCC_VERSION_MISMATCH',
+        );
+      }
+
       if (response.data != null && response.data is Map) {
         final resp = response.data as Map;
         final details = resp['details'] as List<dynamic>? ?? [];
@@ -537,6 +684,20 @@ class SyncRepositoryImpl implements SyncRepository {
         final conflictRecordIds = <String>[];
         final failedMessageById = <String, String>{};
         final skippedMessageById = <String, String>{};
+        // صراع الإصدار يحتاج رسالة الخادم وحمولته ليُعرَض للمستخدم بمعنًى.
+        // تفاصيل الخادم الفعلية (RPC) تحمل {record_id, table_name,
+        // operation_id, status, message} فقط — لا حمولة صفّ ولا إصدارات —
+        // لذا نبني من الحقول المتاحة خريطة تشخيصية، ونُبقي حمولة العملية
+        // المحلية كما هي من الطابور.
+        final conflictMessageById = <String, String>{};
+        final conflictServerById = <String, Map<String, dynamic>>{};
+        // فهرس العملية → العملية نفسها، كي يصل markAsConflict إلى اسم الجدول
+        // ومعرّف السجل وحمولته حين يُسجّل صفّ الصراع في جدول `conflicts`.
+        final opsById = <String, SyncChangeModel>{};
+        for (final r in records) {
+          final opId = r.operationId;
+          if (opId != null && opId.isNotEmpty) opsById[opId] = r;
+        }
 
         // عندما يعيد خادم النشر "نجاح كلي" دون تفاصيل لكل سجل، نعتبر كل
         // العملية نجحت (الخادم التزم بها ورفعها لقاعدة البيانات).
@@ -618,6 +779,24 @@ class SyncRepositoryImpl implements SyncRepository {
             case 'conflict':
               conflictOps.add(queueKey);
               conflictRecordIds.add(r.recordId);
+              conflictMessageById[queueKey] =
+                  (detail['message'] as String?) ??
+                      'version conflict on update';
+              // الحقول التي قد يضيفها الخادم مستقبلاً تُحفظ إن وُجدت، ولا
+              // يُخترع ما لا يوجد: خريطة فارغة أفضل من بيانات كاذبة.
+              conflictServerById[queueKey] = <String, dynamic>{
+                if (detail['server_version'] != null)
+                  'server_version': detail['server_version'],
+                if (detail['client_version'] != null)
+                  'client_version': detail['client_version'],
+                if (detail['new_version'] != null)
+                  'new_version': detail['new_version'],
+                if (detail['record_id'] != null)
+                  'record_id': detail['record_id'],
+                if (detail['table_name'] != null)
+                  'table_name': detail['table_name'],
+                'message': conflictMessageById[queueKey],
+              };
               break;
             case 'skipped':
               // الخادم لم يطبّق العملية: السجل غير موجود، أو لا ينتمي لهذه
@@ -644,7 +823,14 @@ class SyncRepositoryImpl implements SyncRepository {
           await markAsFailed(id, failedMessageById[id] ?? 'Sync error');
         }
         for (var id in conflictOps) {
-          await markAsConflict(id);
+          await markAsConflict(
+            id,
+            tableName: opsById[id]?.tableName,
+            recordId: opsById[id]?.recordId,
+            clientPayload: opsById[id]?.payload,
+            serverPayload: conflictServerById[id],
+            message: conflictMessageById[id],
+          );
         }
         for (var id in skippedOps) {
           await markAsSkipped(
@@ -1255,5 +1441,98 @@ class SyncRepositoryImpl implements SyncRepository {
     } catch (e) {
       debugPrint('_recordHistory failed: $e');
     }
+  }
+
+  /// معالجة حدث OCC VERSION_MISMATCH (HTTP 409) من خادم النشر.
+  ///
+  /// لكل عملية في الحزمة:
+  /// 1) نقل صفّ الطابور من 'pending' إلى 'conflict' (مع إبقاء حمولته المحلية).
+  /// 2) تسجيل صراع في جدول `conflicts` يحفظ الحمولتين المحلية والخادم.
+  ///
+  /// ملاحظات تنفيذية:
+  /// - نستخدم `conflicts` (الجدول الفعلي في المخطط) وليس `local_conflicts`.
+  /// - كل الصفوف تُعالج داخل معاملة واحدة عبر `db.transaction` بدل
+  ///   `startTransaction` اليدوي.
+  /// - التحديث بـ`WHERE id = ?` لأن الطابور يستخدم `id` كمفتاح أساسي
+  ///   (انظر DDL في LocalDatabase).
+  Future<void> _handleOCCConflict(
+    FunctionResponse response,
+    List<SyncChangeModel> records,
+  ) async {
+    final db = await LocalDatabase.database;
+    final serverPayload = _extractConflictServerPayload(response.data);
+    final now = DateTime.now().toIso8601String();
+
+    await db.transaction((txn) async {
+      for (final record in records) {
+        final operationId = record.operationId;
+        if (operationId == null || operationId.isEmpty) continue;
+
+        // 1) نُبقي الصف في الطابور لكن بحالة 'conflict' كي لا يُعاد رفعه
+        //    تلقائياً قبل حل الصراع يدوياً.
+        await txn.rawUpdate(
+          '''
+          UPDATE sync_queue
+             SET status = 'conflict',
+                 last_error = 'OCC_VERSION_MISMATCH',
+                 last_error_code = '409',
+                 next_retry_at = NULL,
+                 updated_at = ?
+           WHERE id = ? AND status = 'pending'
+          ''',
+          [now, operationId],
+        );
+
+        // 2) نسجّل الصراع مع الحمولة المحلية وحمولة الخادم، لتتمكن شاشة
+        //    الصراعات من عرض الفرق والبتّ فيه.
+        final localPayload = record.payload ?? const <String, dynamic>{};
+        await txn.insert(
+          'conflicts',
+          {
+            'id': operationId,
+            'table_name': record.tableName,
+            'record_id': record.recordId,
+            'client_data': jsonEncode(localPayload),
+            'server_data': jsonEncode(serverPayload),
+            'status': 'pending',
+            'suggested_action': null,
+            'resolution': null,
+            'created_at': now,
+            'resolved_at': null,
+            'ignored_at': null,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  /// يستخرج حمولة الخادم من استجابة دالة النشر بأمان.
+  ///
+  /// قد تكون الاستجابة خريطة جاهزة، أو خريطة تحمل تفاصيل أول صراع، أو نصاً
+  /// JSON. أي شكل غير متوقع يُرجع خريطة فارغة بدل رمي استثناء، لأن تعذّر
+  /// قراءة الحمولة لا يجوز أن يمنع تسجيل الصراع نفسه.
+  Map<String, dynamic> _extractConflictServerPayload(dynamic data) {
+    try {
+      dynamic decoded = data;
+      if (decoded is String) {
+        decoded = jsonDecode(decoded);
+      }
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        final details = map['details'];
+        if (details is List && details.isNotEmpty && details.first is Map) {
+          final first = Map<String, dynamic>.from(details.first as Map);
+          final row = first['record'] ?? first['server_record'] ?? first['data'];
+          if (row is Map) return Map<String, dynamic>.from(row);
+        }
+        final record = map['record'] ?? map['server_record'];
+        if (record is Map) return Map<String, dynamic>.from(record);
+        return map;
+      }
+    } catch (e) {
+      debugPrint('_extractConflictServerPayload failed: $e');
+    }
+    return const <String, dynamic>{};
   }
 }

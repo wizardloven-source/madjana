@@ -36,6 +36,12 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   int _cartonLowThreshold = 100;
   int _traysPerCarton = AppConstants.traysPerCarton;
 
+  /// ═══ PHASE 3 ═══
+  /// «الربطة» عدد صحون قابل للضبط لكل مزرعة (`farms.trays_per_bundle`)،
+  /// وكان يُقرأ من ثابت عام (100) فيختلف العرض عن حساب الخادم الذي يقرأ
+  /// القيمة من صفّ المزرعة. صار يُحمَّل من المزرعة أدناه.
+  int _traysPerBundle = AppConstants.traysPerBundle;
+
   String get _farmId => ref.read(authProvider).currentUser?.farmId ?? '';
 
   @override
@@ -126,10 +132,12 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       double bagWeight = 50;
       int cartonThreshold = 100;
       int traysPerCarton = AppConstants.traysPerCarton;
+      int traysPerBundle = AppConstants.traysPerBundle;
       try {
         final farm = await farmRepo.getFarm(_farmId);
         bagWeight = farm.feedBagWeightKg;
         cartonThreshold = farm.cartonLowThreshold;
+        if (farm.traysPerBundle > 0) traysPerBundle = farm.traysPerBundle;
         if (farm.eggsPerTray > 0) {
           traysPerCarton =
               (farm.eggsPerCarton / farm.eggsPerTray).round().clamp(1, 1000);
@@ -154,6 +162,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
             eggSettlement;
         _cartonLowThreshold = cartonThreshold;
         _traysPerCarton = traysPerCarton;
+        _traysPerBundle = traysPerBundle;
       });
     } catch (e) {
       if (!mounted) return;
@@ -166,7 +175,15 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   void _error(Object e) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      SnackBar(
+        content: Text(
+          // FIX-3: رفض الخادم يصل كـ`StateError` برسالة عربية جاهزة؛ إزالة
+          // بادئة «Bad state:» ضرورية كي يقرأ المستخدم السبب لا اسم الصنف.
+          e
+              .toString()
+              .replaceFirst(RegExp(r'^(Bad state|Exception):\s*'), ''),
+        ),
+      ),
     );
   }
 
@@ -383,52 +400,80 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   Future<void> _adjust(InventoryItemModel item, {required bool isInput}) async {
     final qtyCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
+    // خارج الـbuilder: لو عُرّف داخله لأُعيدت تهيئته إلى null مع كل
+    // إعادة بناء، فتُمحى رسالة الخطأ في اللحظة نفسها التي تُكتب فيها.
+    String? err;
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isInput ? 'إدخال إلى المخزون' : 'إخراج من المخزون'),
-        content: SizedBox(
-          width: 340,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${item.name} — المتوفر: ${item.quantity} ${item.unit.label}',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            title: Text(isInput ? 'إدخال إلى المخزون' : 'إخراج من المخزون'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${item.name} — المتوفر: ${item.quantity} ${item.unit.label}',
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: qtyCtrl,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'الكمية',
+                      errorText: err,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظة (اختياري)',
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: qtyCtrl,
-                autofocus: true,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(labelText: 'الكمية'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: noteCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ملاحظة (اختياري)',
-                ),
+              FilledButton(
+                onPressed: () {
+                  final q = double.tryParse(qtyCtrl.text.trim());
+                  // كان `return;` صامتاً: الزر لا يفعل شيئاً بلا أي رسالة.
+                  if (q == null) {
+                    setDialogState(() => err = 'أدخل رقماً صحيحاً');
+                    return;
+                  }
+                  if (q <= 0) {
+                    setDialogState(() => err = 'يجب أن تكون الكمية أكبر من صفر');
+                    return;
+                  }
+                  // لا يوجد سقف للإخراج: المتوفر قد يتغيّر على الخادم بعد
+                  // الفتح، والحكم النهائي هناك (apply_inventory_transaction)
+                  // برسالة عربية واضحة. هنا ننبّه مبكراً فقط.
+                  if (!isInput && q > item.quantity) {
+                    setDialogState(
+                      () => err =
+                          'المطلوب أكبر من المتوفر (${item.quantity} ${item.unit.label})',
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('تسجيل'),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final q = double.tryParse(qtyCtrl.text.trim());
-              if (q == null || q <= 0) return;
-              Navigator.pop(ctx, true);
-            },
-            child: const Text('تسجيل'),
-          ),
-        ],
+          );
+        },
       ),
     );
     if (ok != true) return;
@@ -727,11 +772,13 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     final feedBags = _bagWeightKg > 0 ? _feedStockKg / _bagWeightKg : 0;
     final feedLow = _feedStockKg <= 0;
 
-    // تحويل رصيد البيض إلى كراتين/أطباق/مفرد
-    final cartons = _eggStock ~/ AppConstants.eggsPerCarton;
-    final remAfterCartons = _eggStock % AppConstants.eggsPerCarton;
-    final trays = remAfterCartons ~/ AppConstants.eggsPerTray;
-    final loose = remAfterCartons % AppConstants.eggsPerTray;
+    // تحويل رصيد البيض إلى كراتين/أطباق/مفرد — م4: عبر `EggCalculator`
+    // بدل قسمة موازية قد تنحرف عن صيغة الدومين.
+    final eggBreakdown =
+        EggCalculator.normalize(cartons: 0, trays: 0, looseEggs: _eggStock);
+    final cartons = eggBreakdown.cartons;
+    final trays = eggBreakdown.trays;
+    final loose = eggBreakdown.looseEggs;
 
     String eggStockLabel;
     if (_eggStock <= 0) {
@@ -893,8 +940,12 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     final filled = _traysFilled;
     final emptyLow = empty < _cartonLowThreshold;
 
-    final emptyBundles = empty ~/ AppConstants.traysPerBundle;
-    final emptyRem = empty % AppConstants.traysPerBundle;
+    // ═══ PHASE 3: قيمة المزرعة بدل الثابت العام (كانت تختلف عن حساب الخادم)
+    final bundleSize = _traysPerBundle > 0
+        ? _traysPerBundle
+        : AppConstants.traysPerBundle;
+    final emptyBundles = empty ~/ bundleSize;
+    final emptyRem = empty % bundleSize;
     String emptyLabel;
     if (empty <= 0) {
       emptyLabel = 'لا يوجد رصيد';
@@ -980,7 +1031,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'يُدارة تلقائيًا بالشراء/الإنتاج/التخريج · كل ربطة = ${AppConstants.traysPerBundle} صحن',
+                'يُدارة تلقائيًا بالشراء/الإنتاج/التخريج · كل ربطة = $bundleSize صحن',
                 style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
               ),
             ],

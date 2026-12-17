@@ -73,15 +73,18 @@ final productionKpiProvider = FutureProvider.autoDispose
   // كاملة بلا ترشيح بتاريخ إنشائها (حُذف range.contains(b.createdAt)).
   final openingBalances =
       await ref.read(openingBalanceRepositoryProvider).getForFarm(params.farmId);
-  final openingEggsTotal = params.range.mode == ReportMode.cumulative
-      ? openingBalances.fold<int>(0, (s, b) => s + b.eggsProduced)
-      : 0;
+  // م4: التجميع من نقطة واحدة ([OpeningBalanceTotals.sum]) بدل طيّ محلي
+  // ثالث يعيد تعريف «ما يدخل في الوضع التراكمي».
+  final openingTotals = OpeningBalanceTotals.sum(
+    openingBalances,
+    mode: params.range.mode,
+  );
 
   return ProductionKpi.calculate(
     records: eggs,
     range: params.range,
     totalBirds: birdsForRate,
-    openingBalanceEggs: openingEggsTotal,
+    openingBalanceEggs: openingTotals.eggsProduced,
   );
 });
 
@@ -106,15 +109,16 @@ final mortalityKpiProvider = FutureProvider.autoDispose
   // م11: نفس قاعدة وضع الفترة/التراكمي — صفر عند «فترة»، كاملة عند «تراكمي».
   final openingBalances =
       await ref.read(openingBalanceRepositoryProvider).getForFarm(params.farmId);
-  final openingMortalityTotal = params.range.mode == ReportMode.cumulative
-      ? openingBalances.fold<int>(0, (s, b) => s + b.mortalityCount)
-      : 0;
+  final openingTotals = OpeningBalanceTotals.sum(
+    openingBalances,
+    mode: params.range.mode,
+  );
 
   return MortalityKpi.calculate(
     records: mortality,
     range: params.range,
     totalBirds: totalBirds,
-    openingBalanceMortality: openingMortalityTotal,
+    openingBalanceMortality: openingTotals.mortalityCount,
   );
 });
 
@@ -237,6 +241,28 @@ final supplierAnalyticsProvider = FutureProvider.autoDispose
   );
 });
 
+/// سعر بيع البيضة **الفعلي** من فواتير التخريج — بديل `pricePerEgg: 0`.
+///
+/// كان كل مكان يمرّر صفراً فيصير الإيراد التقديري صفراً، فتظهر كل القطعان
+/// «خاسرة» بلا أي تنبيه. الحساب الآن في `EggPrice.calculate` داخل `core`
+/// فلا يُعاد في أي مزوّد أو شاشة.
+final eggPriceProvider = FutureProvider.autoDispose
+    .family<EggPrice, ({String farmId, DateRange range})>(
+        (ref, params) async {
+  final dispatches = await ref.read(dispatchRepositoryProvider).getAll(
+    farmId: params.farmId,
+    fromDate: params.range.from,
+    toDate: params.range.to,
+  );
+  final payments = await ref.read(paymentRepositoryProvider).getAll(
+    farmId: params.farmId,
+    fromDate: params.range.from,
+    toDate: params.range.to,
+  );
+
+  return EggPrice.calculate(dispatches: dispatches, payments: payments);
+});
+
 final costPerEggProvider = FutureProvider.autoDispose
     .family<CostPerEgg, ({String farmId, DateRange range})>(
         (ref, params) async {
@@ -257,12 +283,17 @@ final costPerEggProvider = FutureProvider.autoDispose
     fromDate: params.range.from,
     toDate: params.range.to,
   );
+  // م4: الأدوية كانت تُحسب صفراً هنا (`medicationCost: 0`) فكانت تكلفة
+  // البيضة أقل من حقيقتها بصمت. الآن تُقرأ بسعرها الفعلي.
+  final medications =
+      await ref.read(medicationRepositoryProvider).getAll(farmId: params.farmId);
 
   return CostPerEgg.calculate(
     feedReceived: received,
     expenses: expenses,
     eggs: eggs,
     range: params.range,
+    medications: medications,
   );
 });
 
@@ -382,6 +413,23 @@ final flockProfitabilityProvider = FutureProvider.autoDispose
     fromDate: params.range.from,
     toDate: params.range.to,
   );
+  final medications =
+      await ref.read(medicationRepositoryProvider).getAll(farmId: farmId);
+  final openingBalance = await ref
+      .read(openingBalanceRepositoryProvider)
+      .getForFlock(farmId, params.flock.id);
+
+  // إجمالي بيض المزرعة خلال الفترة — كان `eggs.length` (عدد السجلات لا
+  // البيضات) فيصير نصيب القطيع من المصاريف المشتركة خاطئاً.
+  final farmTotalEggs = eggs
+      .where((e) => params.range.contains(e.date))
+      .fold<int>(0, (s, e) => s + e.totalEggs);
+
+  // سعر البيضة الحقيقي من الفواتير المسجّلة (كان صفراً دائماً ⇒ إيراد
+  // تقديري صفر ⇒ كل قطيع «خاسر» بلا تنبيه). لا يُستعمل إلا عند غياب
+  // الفواتير، والإيراد الفعلي يبقى المرجع.
+  final eggPrice =
+      EggPrice.calculate(dispatches: dispatches, payments: payments);
 
   return FlockProfitability.calculate(
     flock: params.flock,
@@ -390,9 +438,11 @@ final flockProfitabilityProvider = FutureProvider.autoDispose
     payments: payments,
     feedReceived: feedReceived,
     expenses: expenses,
+    medications: medications,
     range: params.range,
-    pricePerEgg: 0,
-    totalFarmEggs: eggs.length,
+    pricePerEgg: eggPrice.pricePerEgg,
+    totalFarmEggs: farmTotalEggs,
+    openingBalance: openingBalance,
   );
 });
 
@@ -426,6 +476,8 @@ final farmProfitabilityProvider = FutureProvider.autoDispose
         fromDate: params.range.from,
         toDate: params.range.to,
       );
+  final medications =
+      await ref.read(medicationRepositoryProvider).getAll(farmId: params.farmId);
 
   return FarmProfitability.calculate(
     dispatches: dispatches,
@@ -434,5 +486,6 @@ final farmProfitabilityProvider = FutureProvider.autoDispose
     expenses: expenses,
     range: params.range,
     otherRevenue: otherRevenue,
+    medications: medications,
   );
 });

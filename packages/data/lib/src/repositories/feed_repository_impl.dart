@@ -99,6 +99,9 @@ class FeedRepositoryImpl implements FeedRepository {
     } catch (e) {
       debugPrint('madjana: setReceivedPrice remote offline: $e');
       // سيتم مزامنتها لاحقاً عند توفر الاتصال
+      FailureReporter.instance.report(
+        OperationFailure.offlineSaved('تحديث سعر استلام العلف', e),
+      );
     }
   }
 
@@ -123,6 +126,9 @@ class FeedRepositoryImpl implements FeedRepository {
     } catch (e) {
       debugPrint('madjana: deleteConsumption remote offline: $e');
       // سيتم مزامنتها لاحقاً
+      FailureReporter.instance.report(
+        OperationFailure.offlineOnly('حذف سجل استهلاك العلف من الخادم', e),
+      );
     }
   }
 }
