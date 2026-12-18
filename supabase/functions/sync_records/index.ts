@@ -34,9 +34,17 @@ type SyncRecord = {
   farm_id?: string | null;
 };
 
-// قائمة المصادر المسموح بها (CORS) — تُضاف هنا الزبائن المعتمدة فقط
+// قائمة المصادر المسموح بها (CORS) — تُضاف هنا الزبائن المعتمدة فقط.
+//
+// فارغة عن قصد، وهذا تصميم fail-closed وليس سهواً:
+//   • عملاء هذا النظام تطبيقات Flutter أصلية (Android/iOS/Windows) ولا ترسل
+//     ترويسة Origin إطلاقاً، فلا تحتاج أي سماح CORS.
+//   • المتصفح يمنع أي Web Origin غير مدرج، وغياب الترويسة لا يمنع العملاء
+//     الأصليين. لو استُخدم "*" لصار أي موقع على الإنترنت قادراً على استدعاء
+//     الدالة بـ access token مسروق من متصفح الضحية.
+//   • عند إضافة عميل Web لاحقاً: أضف أصله الكامل هنا (scheme + host + port)
+//     بلا مسار ولا شرطة مائلة أخيرة، لأن المطابقة أدناه حرفية.
 const ALLOWED_ORIGINS: string[] = [
-  // التطبيقات الـ native لا ترسل Origin، لكن تُحتفظ بالقائمة لمن يستخدم Web لاحقاً
   // "https://app.madjana.example",
 ];
 
@@ -193,10 +201,33 @@ Deno.serve(async (req) => {
     // (AUTHORIZATION_DENIED:) بدلاً من تحليل النص العربي الهش.
     const AUTHZ_CODE_PREFIX = "AUTHORIZATION_DENIED:";
 
-    function isAuthzDenied(message: string): boolean {
+    // رموز SQLSTATE التي تعني "رفض صلاحية" وليس "عطل خادم":
+    //   42501 = insufficient_privilege — يرفعها PostgreSQL تلقائياً عند انتهاك
+    //           RLS أو سحب GRANT (وهي الحالة الأكثر شيوعاً في الإنتاج).
+    //   P0001 = raise_exception — كل رفض صريح داخل دوالنا.
+    const AUTHZ_SQLSTATES = new Set(["42501", "P0001"]);
+
+    /**
+     * هل الخطأ رفض صلاحيات (403) أم عطل خادم (500)؟
+     *
+     * الاعتماد على نص الرسالة العربية وحده هش: أي تغيير في صياغة RAISE داخل
+     * الدالة يجعل الرفض يُصنّف 500، فيراه العميل عطلاً عابراً ويعيد المحاولة
+     * بلا داعٍ بدل معالجة الرفض. لذلك نفحص أولاً رمز الحالة إن وُجد.
+     */
+    function isAuthzDenied(
+      message: string,
+      code?: string | null,
+    ): boolean {
+      // 1) رمز الحالة هو الإشارة الموثوقة متى توفّر
+      const sqlState = (code ?? "").trim().toUpperCase();
+      if (sqlState && AUTHZ_SQLSTATES.has(sqlState)) return true;
+
       const msg = message ?? "";
+      // 2) بادئة منظمة تُصدّرها دالة SQL
       if (msg.includes(AUTHZ_CODE_PREFIX)) return true;
-      // سقوط احتياطي لقيم قديمة (لم تعد تصدّر، لكن نُبقيها للتعامل مع نسخ قديمة من DB)
+
+      // 3) سقوط احتياطي نصي لنسخ DB قديمة لا تصدّر البادئة.
+      //    لا يُحذف لضمان التوافق مع خادم لم يُحدَّث بعد.
       return [
         "غير مصرح",
         "ممنوع",
@@ -253,8 +284,9 @@ Deno.serve(async (req) => {
 
     if (error) {
       console.error('Sync error:', error);
-      // P0/16: تمييز رفض الصلاحيات (403) عن أخطاء الخادم العامة (500)
-      const denied = isAuthzDenied(error.message ?? "");
+      // P0/16: تمييز رفض الصلاحيات (403) عن أخطاء الخادم العامة (500).
+      // نمرّر error.code أيضاً لأن 42501 (انتهاك RLS) لا يحمل بادئة عربية.
+      const denied = isAuthzDenied(error.message ?? "", error.code);
       return new Response(
         JSON.stringify({ error: error.message }),
         { status: denied ? 403 : 500, headers: corsHeaders },

@@ -1,4 +1,4 @@
-﻿-- ============================================================================
+-- ============================================================================
 -- P0 — اختبارات ما قبل الإنتاج (جودة حرجة)
 -- ============================================================================
 -- تنفَّذ على قاعدة مُطبَّق عليها كل الـ migrations (مصدر الحقيقة)، أو على نسخة
@@ -327,8 +327,13 @@ SELECT tests.assert('sync_can_write يمنع العامل من flocks',
     NOT public.sync_can_write('worker', 'flocks'));
 SELECT tests.assert('sync_can_write يمنع العامل من customers',
     NOT public.sync_can_write('worker', 'customers'));
-SELECT tests.assert('sync_can_write يسمح للعامل بـ revenue (بالتصميم)',
-    public.sync_can_write('worker', 'revenue'));
+-- المرحلة الثانية (20261215000002): revenue خرج من قائمة كتابة العامل.
+-- كان العامل يملك كتابة revenue دون قراءته ⇒ كتابة عمياء: يستطيع إنشاء صف
+-- لا يستطيع رؤيته أبداً. المصفوفة الآن تفرض «كتابة ⊆ قراءة».
+SELECT tests.assert('sync_can_write يمنع العامل من revenue (المرحلة الثانية)',
+    NOT public.sync_can_write('worker', 'revenue'));
+SELECT tests.assert('sync_can_read يمنع العامل من revenue (المرحلة الثانية)',
+    NOT public.sync_can_read('worker', 'revenue'));
 SELECT tests.assert('sync_can_write يسمح للمدير بالكتابة على revenue',
     public.sync_can_write('manager', 'revenue'));
 SELECT tests.assert('sync_can_write يسمح للمدير بالكتابة على payments',

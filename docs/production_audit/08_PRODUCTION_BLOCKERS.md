@@ -118,7 +118,7 @@
 | P2-03 | Conflict monitor screen is a stub (always empty) | `conflict_monitor_screen.dart:30-35` | OPEN |
 | P2-04 | Pull overwrites local pending changes without checking queue | `sync_repository_impl.dart:436-467` | OPEN |
 | P2-05 | Direct Supabase calls bypassing repository (notifications, dispatch, dashboard, approvals) | Multiple files | OPEN |
-| P2-06 | autoSyncProvider wired but never consumed | `auto_sync_provider.dart` | OPEN |
+| P2-06 | autoSyncProvider wired but never consumed | `auto_sync_provider.dart` | **FIXED** — `autoSyncProvider` صار **مشتقاً** من `SyncState.autoSyncEnabled` (قراءة فقط)، والكتابة تمر عبر `SyncNotifier.setAutoSync()` وحدها التي تحفظ المفتاح وتشغّل/توقف المؤقت. `settings_screen.dart` يستهلك `autoSyncControllerProvider`. لا يوجد كاتب ثانٍ للمفتاح |
 | P2-07 | Chinese text in onboarding wizards | `new_flock_wizard_screen.dart:272`, `old_flock_wizard_screen.dart:275` | **FIXED** |
 | P2-08 | Feed pricing → auto expense invoice logic in widget | `feed_screen.dart:471-508` | OPEN |
 | P2-09 | Medicine ID generated in UI as DateTime milliseconds | `medicines_screen.dart:110` | OPEN |
@@ -129,7 +129,7 @@
 | P2-14 | Payments screen saves directly to repo with no offline queue / SyncStatus handling | `payments_screen.dart:168` | OPEN |
 | P2-15 | `copyWith` createdAt reset bugs in Expense/Inventory models | `expense_model.dart`, `inventory_model.dart` | OPEN |
 | P2-16 | Lira secondary amount in payments shows dollar value | `payments_screen.dart:288` | OPEN |
-| P2-17 | Reports screen swallows all errors — spinner stuck forever on any throw | `reports_screen.dart:62-127` | OPEN |
+| P2-17 | Reports screen swallows all errors — spinner stuck forever on any throw | `reports_screen.dart:62-127` | **FIXED** — الشاشتان (mobile + desktop): `try/catch` يطفئ `_loading`، ويُبقي `debugPrint`، ويعرض بانر خطأ صريحاً + زر «إعادة المحاولة» (desktop) / SnackBar (mobile) |
 
 ---
 

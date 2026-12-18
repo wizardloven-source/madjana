@@ -30,3 +30,37 @@
 - **Requires widget/integration test:** 2 (P1-007, P1-009)
 - **Visual/manual verification:** 1 (P2-07)
 - **Unit test needed:** 1 (P2-01)
+
+---
+
+## PHASE 4 (الجزء 1) — 2026-12-09
+
+> نفّذت داخل `E:\madjana` بلا اختبارات `4a`/`4r`/`4w` وبلا أي رفع إلى Supabase.
+> **لم يُشغَّل `flutter analyze` ولا `flutter test`** — SDK غير مثبَّت على الجهاز
+> (لا `flutter` ولا `dart` ولا `git` على PATH). كل ما يلي مُتحقَّق منه بالقراءة
+> والتفتيش الساكن (تطابق الأقواس، فحص الاستيرادات، إعادة تمثيل قواعد الاختبار
+> `static_catch_rules_test.dart`)، لا بتنفيذ.
+
+| ID | Blocker | File Changed | Before | After | Test | Result |
+|----|---------|-------------|--------|-------|------|--------|
+| P2-06 | `autoSyncProvider` wired but never consumed | `apps/mobile/.../settings/providers/auto_sync_provider.dart`, `sync/providers/sync_provider.dart`, `settings/presentation/settings_screen.dart` | مزوّدان لحقيقة واحدة: المزوّد يقرأ/يكتب `auto_sync_enabled` بنفسه، والمحرك يحتفظ بحقل داخلي ⇒ التعطيل لا يوقف المؤقت | `autoSyncProvider` صار `Provider<bool>` مشتقاً من `SyncState.autoSyncEnabled` (قراءة فقط)؛ الكتابة عبر `SyncNotifier.setAutoSync()` وحدها (تحفظ + تشغّل/توقف المؤقت + تُظهر فشل الحفظ في `lastError`) | فحص ساكن: لا كاتب ثانٍ للمفتاح | NOT VERIFIED (no SDK) |
+| P2-17 | Reports screen swallows all errors — spinner stuck forever | `apps/desktop/.../reports/presentation/reports_screen.dart`, `apps/mobile/.../reports/presentation/reports_screen.dart` | `_load()` في desktop بلا `try` ⇒ أي استثناء يترك `_loading == true` أبداً؛ mobile يبتلع السبب | desktop: `try/catch` + `_loadError` + بانر أحمر مع زر «إعادة المحاولة»؛ mobile: `debugPrint` + SnackBar + إطفاء التحميل | فحص ساكن | NOT VERIFIED (no SDK) |
+| م4-01 | صيغ الحساب مكرّرة بين شاشات وأماكن | `packages/core/.../utils/farm_analytics.dart` (مصدر وحيد) + 9 مواضع مستهلكة | كل شاشة تعيد كتابة معدل الإنتاج/النفوق التراكمي/مخزون البيض/تكلفة البيضة | كلها تُفوَّض إلى `FarmAnalytics`؛ `FarmAnalytics.percentOf`/`percentChange`/`eggInventory`/`costPerEgg` تُستدعى من مكان واحد | `report_mode_test.dart`, `profitability_revenue_merge_test.dart`, `flock_cost_calculator_test.dart` (قائمة، لم تُشغَّل) | NOT VERIFIED (no SDK) |
+| م4-02 | سعر البيضة مُصفَّر ⇒ ربحية القطيع صفر | `packages/core/.../services/phase1_analytics.dart` (`EggPrice`), `apps/desktop/lib/core/analytics_providers.dart` (`eggPriceProvider`), `analytics_hub_screen.dart` | `pricePerEgg: 0` في الشاشتين ⇒ إيراد وهامش صفر | `EggPrice.calculate` يشتق السعر من فواتير التخريج الفعلية (أقصى `totalDue` لكل `dispatchId`) ويُستخدم فقط عند غياب فواتير القطيع (`revenueIsEstimated`) | لا اختبار | NOT VERIFIED (no SDK) |
+| م4-03 | تكلفة الدواء غير محسوبة في تكلفة البيضة | `apps/desktop/lib/core/analytics_providers.dart` | `costPerEggProvider` و`flockPerformanceProvider` لا يقرآن `medicationRepository` | كلاهما يجلب الأدوية ويضيف تكلفتها الفعلية | لا اختبار | NOT VERIFIED (no SDK) |
+| م4-04 | أرصدة التجهيز المجمّعة تُوزَّع على أيام بلا دليل | `packages/core/.../services/opening_balance_audit.dart` (جديد), `packages/core/.../models/opening_balance_model.dart`, `packages/data/.../local_database.dart` (v33), `opening_balance_dao.dart`, `supabase_opening_balance_datasource.dart`, `old_flock_wizard_screen.dart`, `dashboard_screen.dart`, `reports_screen.dart` (both apps) | رصيد قديم بلا تواريخ يُنسب ليوم الإنشاء | `isAggregated`/`asOfDate` محليّان فقط (لا يُرسلان للخادم)؛ `OpeningBalanceTotals.sum` يحترم وضع التقرير، ويُظهر تحذيراً صريحاً «لا تُوزَّع على أيام» | لا اختبار | NOT VERIFIED (no SDK) |
+| م4-05 | فشل الكتابة الصامت (debugPrint وحده) | `packages/core/.../errors/operation_failure.dart` (جديد), `failure_listener.dart` (both apps), 11 ملف repository | المستخدم لا يرى أن الحفظ ذهب محلياً فقط أو أن الحذف لم يصل | `OperationFailure` + `FailureReporter.instance.report()` (لا يرمي أبداً) + `FailureListener` يُظهر SnackBar عربياً (كهرماني عند الحفظ المحلي) و`debugPrint` يبقى في مكانه | `repositories_impl_rest_test.dart` يُثبِّت أن الكتابة offline لا ترمي | NOT VERIFIED (no SDK) |
+| م4-06 | `_FarmDetailView` يُخفي فشل التحميل | `apps/desktop/.../system_admin_shell.dart` | `catch` يكتفي بـ`debugPrint` ⇒ بطاقات فارغة بلا سبب | `_loadError` + بانر أحمر داخل الشاشة مع زر إعادة محاولة | لا اختبار | NOT VERIFIED (no SDK) |
+
+### ما لم يُنفَّذ في الجزء 1 (مقصود)
+
+- **لم تُشغَّل** `flutter analyze` / `flutter test` على `packages/core`, `packages/data`,
+  `apps/desktop`, `apps/mobile` — SDK غائب. لا يُدَّعى نجاحها.
+- **لم تُلمس** `supabase/tests/*` (ومنها `4a`, `4r`, `4w`) ولا `run_all.py`، ولم تُرفع أي
+  migration إلى Supabase. `kSyncContractVersion` لم يُرفع (بقي 1)؛ التغيير الوحيد في
+  `_dbVersion` المحلي (32 → 33).
+- **لم تُحوَّل** مسارات القراءة الاحتياطية إلى `throw`، ولم تُمسّ `auth_repository_impl`
+  ولا `sync_repository_impl` ولا `user_admin_repository_impl` (تحقّق أنها ترمي أصلاً).
+- **لم يُبلَّغ عن** رفض مزامنة السجلات المعلّقة: التقارير تُغطّي كتابات المستخدم المباشرة
+  فقط؛ وإلا لغرق المستخدم بإشعارات لا فعل له فيها.
+
