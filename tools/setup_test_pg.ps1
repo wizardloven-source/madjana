@@ -23,6 +23,46 @@
 #  Usage:
 #    .\setup_test_pg.ps1          # prepare / repair the local test cluster
 #    .\restore_pg_hba.ps1         # put password auth back (do this at the end)
+#
+#  -----------------------------------------------------------------------------
+#  KNOWN LIMITS OF A MINIMAL / PORTABLE POSTGRESQL DISTRIBUTION
+#  -----------------------------------------------------------------------------
+#  The two paths below are hard-coded to a full Windows installer layout
+#  (C:\Program Files\PostgreSQL\15 + service postgresql-x64-15). A portable or
+#  zip distribution -- the kind used for a throwaway verification cluster -- has
+#  neither, so THIS SCRIPT DOES NOT APPLY to it. Start that cluster with
+#  `postgres.exe -D <datadir> -p <port>` instead and skip pg_hba trust edits
+#  (`initdb -A trust` already covers local auth).
+#
+#  Such distributions are also built WITHOUT `contrib`, which costs two things
+#  this repo's SQL assumes:
+#
+#   1) `uuid-ossp` IS ABSENT. supabase/init.sql runs
+#      `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` in its first section, so a
+#      fresh build fails on every statement that then references
+#      uuid_generate_v4(). Because it is the FIRST section, the failure is not
+#      local: later sections cascade, and the build silently produces a schema
+#      missing whole groups of tables.
+#      Workaround for a local-only verification run: drop a shim into the
+#      distribution's share\extension (NOT into this repo -- it is package
+#      state, and it must be removed afterwards):
+#        uuid-ossp.control   -- comment, default_version='1.1', relocatable=true
+#        uuid-ossp--1.1.sql  -- define uuid_generate_v4()/uuid_generate_v1() as
+#                               `SELECT gen_random_uuid()` (pgcrypto ships with
+#                               core, so this needs no shared library), plus
+#                               uuid_nil() and uuid_ns_{dns,url,oid,x500}() as
+#                               the fixed constants.
+#      With that shim in place init.sql builds cleanly.
+#
+#   2) `pgTAP` IS ABSENT. Verify with:
+#        SELECT * FROM pg_available_extensions WHERE name = 'pgtap';   -- 0 rows
+#      Consequences: supabase/tests/p3_server_hardening_test.sql and
+#      supabase/tests/phase2_sync_asymmetry_test.sql CANNOT RUN on such a
+#      cluster -- they call plan()/ok()/is(), which pgTAP provides. They are
+#      written as pgTAP suites, so there is no partial mode. Do not report them
+#      as "passing": they never execute. Assertions that only need built-in
+#      catalog functions (e.g. has_function_privilege(), relforcerowsecurity,
+#      pg_policies) can be checked directly with psql instead.
 # =============================================================================
 
 param(
