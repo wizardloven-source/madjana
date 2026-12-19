@@ -116,8 +116,13 @@ class SupabaseAuthDatasource {
       }
 
       // 1) البحث عن المستخدم بالهاتف
+      // المضلّع القديم find_user_by_phone سُحب من anon في الترحيل
+      // 20261220000000_lock_down_anon_surface.sql لأنه كان كاشف تعداد هواتف
+      // بلا أي حارس. البديل login_lookup_user يفعل الشيء نفسه (هاتف → id فقط)
+      // لكنه مقيَّد بمحدِّد محاولات على الخادم عبر throttle_exceeded، ويرفع
+      // TOO_MANY_ATTEMPTS بدل إرجاع نتيجة عند تجاوز الحد.
       final rows = await _client.rpc(
-        'find_user_by_phone',
+        'login_lookup_user',
         params: {'p_phone': phone},
       ).timeout(const Duration(seconds: 10), onTimeout: () {
         throw AuthException('انتهت مهلة الاتصال بالسيرفر');
@@ -138,15 +143,21 @@ class SupabaseAuthDatasource {
       });
 
       // 2b) تسجيل النجاح: تصفير العدّاد ورفع القفل
+      // الدالة على الخادم هي record_login_success(p_uid uuid, p_pin text) — وهي
+      // تتحقق من الـ PIN بـ bcrypt قبل التصفير. النداء السابق كان يمرّر p_uid
+      // وحده فيفشل دائماً ويُبتلع الخطأ، أي أن القفل لم يكن يُرفع أبداً.
       try {
-        await _client.rpc('record_login_success', params: {'p_uid': uid});
+        await _client.rpc(
+          'record_login_success',
+          params: {'p_uid': uid, 'p_pin': pin},
+        );
       } on Exception catch (e) {
         // عدم نجاح التسجيل لا يمنع الدخول
         debugPrint('madjana: login: record_login_success failed: $e');
       }
 
       // 3) الدور/المزرعة تُقرأ من الـ JWT (مصدر مُصادَق) وليس من البحث المكشوف
-      // (find_user_by_phone لا يعيد إلا id لمنع تعداد المستخدمين — نقطة #6)
+      // (login_lookup_user لا يعيد إلا id لمنع تعداد المستخدمين — نقطة #6)
       final sessionUser = _client.auth.currentUser;
       final meta = sessionUser?.userMetadata ?? const {};
       final resolvedName = (meta['full_name'] as String?) ?? '';
@@ -174,8 +185,15 @@ class SupabaseAuthDatasource {
       final msg = (e.message).toLowerCase();
       if (msg.contains('invalid login')) {
         // تسجيل المحاولة الفاشلة (لقفل الحساب عند التكرار)
+        // التوقيع على الخادم: record_login_failure(p_phone text, p_ip text).
+        // النداء السابق مرّر p_phone وحده ففشل دائماً بصمت ⇒ عدّاد المحاولات
+        // وقفل الحساب لم يعملا من التطبيق إطلاقاً. p_ip نص فارغ: الخادم
+        // يتجاهل المفتاح الفارغ ويكتفي بعدّاد الهاتف.
         try {
-          await _client.rpc('record_login_failure', params: {'p_phone': phone});
+          await _client.rpc(
+            'record_login_failure',
+            params: {'p_phone': phone, 'p_ip': ''},
+          );
         } on Exception catch (e) {
           debugPrint('madjana: login: record_login_failure failed: $e');
         }
@@ -187,6 +205,11 @@ class SupabaseAuthDatasource {
       throw AuthException('فشل تسجيل الدخول: ${e.message}');
     } on PostgrestException catch (e) {
       final msg = (e.message).toLowerCase();
+      // TOO_MANY_ATTEMPTS ترميها login_lookup_user عندما يتجاوز عدد استعلامات
+      // الهاتف حدّ الخادم (throttle_exceeded) — نعطي المستخدم نفس رسالة التقييد
+      if (msg.contains('too_many_attempts')) {
+        throw AuthException('محاولات كثيرة — انتظر قليلاً ثم أعد المحاولة');
+      }
       if (msg.contains('محاولات كثيرة') || msg.contains('authorization_denied')) {
         throw AuthException('محاولات كثيرة — انتظر قليلاً ثم أعد المحاولة');
       }
