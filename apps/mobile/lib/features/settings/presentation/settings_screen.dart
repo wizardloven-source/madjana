@@ -110,7 +110,7 @@ class SettingsScreen extends ConsumerWidget {
                   const Text('لا توجد مدجنة نشطة')
                 else
                   ref
-                      .watch(farmSettingsProvider(user!.farmId!))
+                      .watch(farmSettingsProvider(user.farmId!))
                       .when(
                         loading: () => const Center(
                           child: Padding(

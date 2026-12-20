@@ -42,9 +42,9 @@ import 'support/fake_supabase_api.dart';
 /// لا نستورد حزمة supabase في الاختبار، والمصنّف يقرأ `code`/`message`
 /// ديناميكياً.
 class _RejectedException implements Exception {
-  _RejectedException(this.message, {this.code = 'P0001'});
+  _RejectedException(this.message);
   final String message;
-  final String code;
+  final String code = 'P0001';
   @override
   String toString() => 'PostgrestException(message: $message, code: $code)';
 }

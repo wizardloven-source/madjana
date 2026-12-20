@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
@@ -819,12 +819,36 @@ class _FeedConsumptionDialogState extends State<_FeedConsumptionDialog> {
     }
   }
 
-  bool get _hasMultipleSections =>
-      widget.flocks.any((f) => f.sectionsCount > 1);
+  /// عدد أقسام القطيع المختار (1 إن لم يُحدَّد قطيع أو كان أحادي القسم).
+  int get _sectionCount {
+    final flock = widget.flocks.where((f) => f.id == _flockId).firstOrNull;
+    final n = flock?.sectionsCount ?? 0;
+    return n > 1 ? n : 1;
+  }
 
-  int get _maxSections => widget.flocks
-      .where((f) => f.sectionsCount > 1)
-      .fold<int>(1, (m, f) => f.sectionsCount > m ? f.sectionsCount : m);
+  /// هل يستحق القطيع المختار إظهار محدِّد القسم؟
+  bool get _hasMultipleSections => _sectionCount > 1;
+
+  Widget _buildSectionPicker() {
+    if (!_hasMultipleSections) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<int>(
+        value: _sectionNo,
+        decoration: const InputDecoration(
+          labelText: 'القسم',
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.grid_view),
+        ),
+        items: [
+          const DropdownMenuItem<int>(value: null, child: Text('— كل الأقسام —')),
+          for (var i = 1; i <= _sectionCount; i++)
+            DropdownMenuItem<int>(value: i, child: Text('قسم $i')),
+        ],
+        onChanged: (v) => setState(() => _sectionNo = v),
+      ),
+    );
+  }
 
   double get _computedKg {
     final bags = int.tryParse(_bagsCtrl.text) ?? 0;
@@ -899,9 +923,14 @@ class _FeedConsumptionDialogState extends State<_FeedConsumptionDialog> {
                           DropdownMenuItem(value: f.id, child: Text(f.breed)))
                       .toList(),
                 ],
-                onChanged: (v) => setState(() => _flockId = v),
+                onChanged: (v) => setState(() {
+                  _flockId = v;
+                  // القسم يخص قطيعاً بعينه؛ تغييره يُبطل اختياراً سابقاً.
+                  _sectionNo = null;
+                }),
               ),
               const SizedBox(height: 12),
+              _buildSectionPicker(),
               SegmentedButton<FeedEntryMode>(
                 segments: const [
                   ButtonSegment(value: FeedEntryMode.bags, label: Text('أكياس')),
@@ -1010,12 +1039,35 @@ class _FeedReceivedDialogState extends State<_FeedReceivedDialog> {
   final _notesCtrl = TextEditingController();
   int? _sectionNo;
 
-  bool get _hasMultipleSections =>
-      widget.flocks.any((f) => f.sectionsCount > 1);
+  /// عدد أقسام القطيع المختار (1 إن لم يُحدَّد قطيع أو كان أحادي القسم).
+  int get _sectionCount {
+    final flock = widget.flocks.where((f) => f.id == _flockId).firstOrNull;
+    final n = flock?.sectionsCount ?? 0;
+    return n > 1 ? n : 1;
+  }
 
-  int get _maxSections => widget.flocks
-      .where((f) => f.sectionsCount > 1)
-      .fold<int>(1, (m, f) => f.sectionsCount > m ? f.sectionsCount : m);
+  bool get _hasMultipleSections => _sectionCount > 1;
+
+  Widget _buildSectionPicker() {
+    if (!_hasMultipleSections) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<int>(
+        value: _sectionNo,
+        decoration: const InputDecoration(
+          labelText: 'القسم',
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.grid_view),
+        ),
+        items: [
+          const DropdownMenuItem<int>(value: null, child: Text('— كل الأقسام —')),
+          for (var i = 1; i <= _sectionCount; i++)
+            DropdownMenuItem<int>(value: i, child: Text('قسم $i')),
+        ],
+        onChanged: (v) => setState(() => _sectionNo = v),
+      ),
+    );
+  }
 
   double get _quantityKg {
     final qty = double.tryParse(_quantityCtrl.text) ?? 0;
@@ -1097,9 +1149,13 @@ class _FeedReceivedDialogState extends State<_FeedReceivedDialog> {
                           DropdownMenuItem(value: f.id, child: Text(f.breed)))
                       .toList(),
                 ],
-                onChanged: (v) => setState(() => _flockId = v),
+                onChanged: (v) => setState(() {
+                  _flockId = v;
+                  _sectionNo = null;
+                }),
               ),
               const SizedBox(height: 12),
+              _buildSectionPicker(),
               // نوع الوحدة
               SegmentedButton<FeedEntryMode>(
                 segments: const [

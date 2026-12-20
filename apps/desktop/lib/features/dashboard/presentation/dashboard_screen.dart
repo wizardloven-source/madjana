@@ -86,19 +86,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
     try {
       // Each query is independent — a failure in one should not block others
-      List<EggProductionModel> eggRecords = [];
-      List<MortalityModel> mortalityRecords = [];
-      List<EggProductionModel> allEggs = [];
-      List<DispatchModel> dispatches = [];
-      double outstanding = 0;
-      double collected = 0;
-      double feedStock = 0;
-      List<FlockModel> flocks = [];
-      List<InventoryItemModel> inventoryItems = [];
-      List<PaymentModel> payments = [];
-      double expensesToday = 0;
-      double expenses30 = 0;
-
       final results = await Future.wait([
         _safe(() => eggRepo.getAllRecords(farmId: farmId, fromDate: monthAgo, toDate: today), <EggProductionModel>[]),
         _safe(() => mortalityRepo.getAllRecords(farmId: farmId, fromDate: monthAgo, toDate: today), <MortalityModel>[]),

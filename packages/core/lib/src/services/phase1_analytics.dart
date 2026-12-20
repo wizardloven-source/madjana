@@ -892,8 +892,8 @@ class CustomerAnalytics {
 
     return CustomerAnalytics(
       customerId: customer.id ?? '',
-      name: customer.name ?? '',
-      phone: customer.phone ?? '',
+      name: customer.name,
+      phone: customer.phone,
       totalDispatches: custDispatches.length,
       totalEggs: totalEggs,
       totalSales: totalSales,
@@ -1519,16 +1519,16 @@ class StockAlert {
     List<InventoryTransactionModel>? transactions,
   }) {
     return items.map((item) {
-      final qty = item.quantity ?? 0;
-      final threshold = item.lowStockThreshold ?? 0;
+      final qty = item.quantity;
+      final threshold = item.lowStockThreshold;
       final status = classify(qty, threshold);
 
       return StockAlert(
         itemId: item.id ?? '',
-        itemName: item.name ?? '',
+        itemName: item.name,
         currentQuantity: qty,
         threshold: threshold,
-        unit: item.unit?.name ?? '',
+        unit: item.unit.name,
         status: status,
       );
     }).toList()

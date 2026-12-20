@@ -1,7 +1,7 @@
-﻿import 'package:core/core.dart';
+import 'package:core/core.dart';
 import 'supabase_api.dart';
 
-/// ظ…طµط¯ط± ط¨ظٹط§ظ†ط§طھ ط§ظ„ظ…ط¯ط¬ظ†ط© ط¹ط¨ط± Supabase
+/// مصدر بيانات المزرعة عبر Supabase
 class SupabaseFarmDatasource {
   final SupabaseApi _api;
 
@@ -9,7 +9,7 @@ class SupabaseFarmDatasource {
 
   Future<FarmModel> getFarm(String farmId) async {
     final data = await _api.from('farms').select().eq('id', farmId).maybeSingle();
-    if (data == null) throw StateError('ط§ظ„ظ…ط¯ط¬ظ†ط© ط؛ظٹط± ظ…ظˆط¬ظˆط¯ط©');
+    if (data == null) throw StateError('المزرعة غير موجودة');
     return FarmModel.fromJson(Map<String, dynamic>.from(data as Map));
   }
 

@@ -88,11 +88,12 @@ class SaveDispatchUseCase {
 
       final now = DateTime.now();
       for (final med in medications) {
-        if (med.flockId == record.flockId &&
-            med.withdrawalDays != null && med.withdrawalDays! > 0) {
+        // withdrawalDays غير قابلة للعدم (الافتراضي 0 = لا فترة سحب)،
+        // فالفحص يقتصر على كونها موجبة.
+        if (med.flockId == record.flockId && med.withdrawalDays > 0) {
           final medicationDate = med.date;
           final withdrawalEndDate =
-              medicationDate.add(Duration(days: med.withdrawalDays!));
+              medicationDate.add(Duration(days: med.withdrawalDays));
           if (now.isBefore(withdrawalEndDate)) {
             final daysRemaining =
                 withdrawalEndDate.difference(now).inDays;

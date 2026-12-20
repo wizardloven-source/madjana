@@ -520,7 +520,6 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     }
   }
 
-  @override
   /// مرشّح سريع: يعرض عدة قطيع واحد أو كل العناصر.
   Widget _buildFlockFilter() {
     return SingleChildScrollView(

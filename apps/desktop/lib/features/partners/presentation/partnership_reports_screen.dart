@@ -24,7 +24,6 @@ class _PartnershipReportsScreenState
     extends ConsumerState<PartnershipReportsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  int _selectedTab = 0;
 
   List<_DistRow> _distRows = [];
   bool _distLoading = false;
@@ -68,7 +67,7 @@ class _PartnershipReportsScreenState
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {
-        setState(() => _selectedTab = _tabController.index);
+        setState(() {});
         _loadTabIfNeeded(_tabController.index);
       }
     });
@@ -378,7 +377,6 @@ class _PartnershipReportsScreenState
       final distPartnerCount = <String, int>{};
       for (final d in detailRows) {
         final distId = (d['distribution_id'] ?? '').toString();
-        final partnerId = (d['partner_id'] ?? '').toString();
         distDistributed.update(distId, (v) => v + (_toDouble(d['profit_share']) ?? 0),
             ifAbsent: () => _toDouble(d['profit_share']) ?? 0);
         distPartnerCount.update(distId, (v) => v + 1, ifAbsent: () => 1);
@@ -667,7 +665,6 @@ class _PartnershipReportsScreenState
         title: const Text('تقارير الشراكة'),
         bottom: TabBar(
           controller: _tabController,
-          onTap: (i) => setState(() => _selectedTab = i),
           tabs: const [
             Tab(text: 'التوزيعات', icon: Icon(Icons.attach_money_rounded)),
             Tab(text: 'السحوبات', icon: Icon(Icons.payments)),
@@ -1281,26 +1278,6 @@ class _PartnershipReportsScreenState
     );
   }
 
-  Widget _buildPlaceholderTab(String title, String subtitle) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.construction_rounded,
-              size: 48, color: Theme.of(context).colorScheme.outline),
-          const SizedBox(height: 12),
-          Text(title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 4),
-          Text(subtitle,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 13,
-              )),
-        ],
-      ),
-    );
-  }
 }
 
 class _DistRow {
