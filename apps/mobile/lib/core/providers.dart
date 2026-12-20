@@ -227,6 +227,15 @@ final localSchemaVersionProvider = FutureProvider<int>((ref) {
   return LocalDatabase.getLocalSchemaVersion();
 });
 
+/// مستودع تعارضات الإصدار — يقرأ ويكتب جدولَي `conflicts` و`sync_queue`.
+///
+/// كان موجوداً على سطح المكتب فقط (`apps/desktop/lib/core/providers.dart`).
+/// وبلا هذا المزوّد على الهاتف لا يملك العامل أي وسيلة لعرض التعارض أو حلّه
+/// من جهازه، فيبقى محروماً من قرار يخصّ بياناته.
+final conflictRepositoryProvider = Provider<ConflictRepository>(
+  (ref) => const ConflictRepositoryImpl(),
+);
+
 final syncRepositoryProvider = Provider<SyncRepository>(
   (ref) => SyncRepositoryImpl(
     eggDao: ref.watch(eggProductionDaoProvider),

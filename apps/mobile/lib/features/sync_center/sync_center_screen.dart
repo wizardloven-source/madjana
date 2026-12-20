@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
 import '../../../core/design_tokens.dart';
 import '../../core/providers.dart';
+import '../sync/conflicts/conflicts_screen.dart';
 import '../sync/providers/sync_provider.dart';
 
 /// مركز المزامنة للعامل
@@ -327,45 +328,69 @@ class _SyncCenterScreenState extends ConsumerState<SyncCenterScreen> {
           AppColors.danger,
           Icons.error,
         ),
+        // بطاقة «تعارضات» تفتح الشاشة التفصيلية: بلا هذا المسار كان الرقم
+        // يُعرض بلا أي فعل ممكن، فيعرف العامل أن لديه تعارضاً ولا يملك قراره.
         _buildStatItem(
           'تعارضات',
           syncState.conflictCount,
           AppColors.warning,
           Icons.sync_problem,
+          onTap: () => _openConflicts(),
         ),
       ],
     );
   }
 
-  Widget _buildStatItem(String label, int count, Color color, IconData icon) {
+  Widget _buildStatItem(
+    String label,
+    int count,
+    Color color,
+    IconData icon, {
+    VoidCallback? onTap,
+  }) {
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: color, size: 32),
-            const SizedBox(height: 8),
-            Text(
-              count.toString(),
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: color,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: color, size: 32),
+              const SizedBox(height: 8),
+              Text(
+                count.toString(),
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-              textAlign: TextAlign.center,
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                label,
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  /// يفتح شاشة التعارضات ثم يُحدّث العدّادات بعد الرجوع، لأن حَلّ تعارض
+  /// يغيّر `conflictCount` وقد يقلب شارة الحالة في أعلى الشاشة.
+  Future<void> _openConflicts() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ConflictsScreen()),
+    );
+    if (!mounted) return;
+    ref.invalidate(pendingConflictsProvider);
+    ref.invalidate(syncProvider);
   }
 
   /// إعادة إرسال السجلات العالقة (فاشلة + متعارضة) من الهاتف.

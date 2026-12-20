@@ -349,8 +349,12 @@ void main() {
         id: id,
         tableName: 'egg_production',
         recordId: 'rec-$id',
-        clientData: {'cartons': 5},
-        serverData: {'cartons': 7},
+        // `farm_id` ضروري: «فوز الجهاز» يعيد إدراج العملية في `sync_queue`
+        // التي تربطها بمزرعة. حمولة بلا مدجنة ولا جلسة نشطة كانت تُرفض برمي
+        // `StateError` — صحيحاً، لأن صفّ طابور بلا مدجنة يُرفض على الخادم
+        // بصمت بينما الشاشة تقول «تم الحل». النموذج هنا يحاكي حمولة حقيقية.
+        clientData: {'cartons': 5, 'farm_id': 'farm-1'},
+        serverData: {'cartons': 7, 'farm_id': 'farm-1'},
         status: status,
         createdAt: DateTime(2026, 8, 20),
         suggestedAction: 'merge',

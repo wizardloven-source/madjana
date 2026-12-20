@@ -26,9 +26,15 @@ class SyncDataUseCase {
       // uploadBatch ‏يقوم داخلياً بتحديث حالة كل عملية (synced/conflict/failed)
       // بمفتاح operation_id المستقل، فلا نحتاج لإعادة وضع الحالة هنا.
 
+      // ═══ إصلاح الطرح المزدوج ═══
+      // كان السطر `result.failedCount - result.conflictIds.length`، و
+      // `BatchSyncResult.failedCount` أصلاً `failedIds.length + conflictIds.length`.
+      // فالطرح يُخرج الصراعات مرتين: دفعة فيها صراع واحد وصفر فشل حقيقي تُبلَّغ
+      // عن «فشل: ٠» و«صراع: ١»، ودفعة فيها ٣ صراعات تُبلَّغ عن فشل سالب (−٣)
+      // فيظهر في شاشة المزامنة رقم غير منطقي. نقرأ الطول مباشرة من المصدر.
       return SyncResult.success(
         uploadedCount: result.successIds.length,
-        failedCount: result.failedCount - result.conflictIds.length,
+        failedCount: result.failedIds.length,
         conflictCount: result.conflictIds.length,
       );
     } on Exception catch (e) {
