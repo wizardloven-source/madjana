@@ -99,7 +99,8 @@ class PaymentDao {
         'amount_paid': payment.amountPaid,
         'payment_method': payment.paymentMethod.name,
         'currency': payment.currency.name,
-        if (payment.exchangeRate != null) 'exchange_rate': payment.exchangeRate,
+        // مفتاح صريح دائماً: حذفه عند null يُبقي سعر الصرف القديم على الخادم.
+        'exchange_rate': payment.exchangeRate,
         'due_date': payment.dueDate?.toIso8601String().split('T').first,
         'notes': payment.notes,
         'manager_id': payment.managerId,
@@ -282,7 +283,9 @@ class PaymentDao {
           'price_per_carton': pricePerCarton,
           'total_due': totalDue,
           'currency': currency,
-          if (exchangeRate != null) 'exchange_rate': exchangeRate,
+          // إرسال المفتاح دائماً (ولو null) حتى يمسح الخادم سعر الصرف القديم
+          // عند تحويل الفاتورة إلى دولار؛ حذفه يُبقي القيمة القديمة على السحابة.
+          'exchange_rate': exchangeRate,
         },
       );
       count++;

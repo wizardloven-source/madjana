@@ -143,7 +143,10 @@ class PaymentModel {
         'notes': notes,
         'manager_id': managerId,
         'currency': currency.name,
-        if (exchangeRate != null) 'exchange_rate': exchangeRate,
+        // المفتاح يُرسَل دائماً ولو كان null: حذفه عند null يترك سعر الصرف
+        // القديم على الخادم (PostgREST يحدّث الأعمدة الموجودة في الحمولة
+        // فقط)، فيصير السجل دولاراً بسعر صرف ليرة قديم => تضارب محلي/خادم.
+        'exchange_rate': exchangeRate,
         if (syncStatus != SyncStatus.synced) 'sync_status': syncStatus.name,
         if (createdAt != null) 'created_at': createdAt!.toIso8601String(),
         if (updatedAt != null) 'updated_at': updatedAt!.toIso8601String(),
