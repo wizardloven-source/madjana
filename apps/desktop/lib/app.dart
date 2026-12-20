@@ -27,7 +27,7 @@ class MadjanaDesktopApp extends ConsumerWidget {
     final blockMessage = startupBlockMessage;
     if (blockMessage != null) {
       return MaterialApp(
-        title: 'YAseen Farm',
+        title: 'madjana',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme(),
         locale: const Locale('ar'),
@@ -52,7 +52,7 @@ class MadjanaDesktopApp extends ConsumerWidget {
     }
 
     return MaterialApp(
-      title: 'YAseen Farm',
+      title: 'madjana',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: appScaffoldMessengerKey,
       theme: AppTheme.lightTheme(),

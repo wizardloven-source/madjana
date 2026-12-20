@@ -1,0 +1,22 @@
+# قالب إعدادات توقيع نسخة الإصدار — انسخه إلى key.properties ولا ترفعه أبداً
+# Release signing template — copy this file to key.properties and NEVER commit it.
+#
+#   Copy-Item key.properties.example key.properties
+#
+# 1) أنشئ مفتاح التوقيع (أو استخدم مفتاحاً موجوداً):
+#    keytool -genkey -v -keystore madjana-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias madjana
+# 2) املأ القيم أدناه. لا تضع كلمات المرور في أي ملف يُرفع إلى Git.
+#    Fill in the values below. Never put real passwords in a tracked file.
+# 3) تأكد أن key.properties مستثنى من Git (موجود مسبقاً في android/.gitignore).
+#    Confirm key.properties is ignored by Git (already listed in android/.gitignore).
+#
+# ملاحظة: storeFile نسبي إلى مجلد android/app/ (أو مسار مطلق).
+# Note: storeFile is relative to android/app/ (or an absolute path).
+#
+# مفقود هذا الملف يعني أن نسخة الإصدار ستُوقَّع بمفتاح التصحيح وليست صالحة للتوزيع.
+# If this file is absent, the release build falls back to the DEBUG key and is NOT distributable.
+
+storePassword=
+keyPassword=
+keyAlias=
+storeFile=

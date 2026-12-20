@@ -165,7 +165,9 @@ class _MadjanaBootstrapState extends State<MadjanaBootstrap> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'إدارة المداجن',
+      // نفس الاسم الموحَّد في app.dart وAndroidManifest.xml. هذا الـMaterialApp
+      // يخصّ شاشة الإقلاع/الخطأ المبكّر، وعنوانه يجب ألا يخالف عنوان التطبيق.
+      title: 'madjana',
       theme: AppTheme.lightTheme(),
       locale: const Locale('ar', 'SA'),
       debugShowCheckedModeBanner: false,

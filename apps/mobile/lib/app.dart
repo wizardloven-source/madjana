@@ -37,7 +37,10 @@ class PoultryApp extends ConsumerWidget {
     final isDarkMode = ref.watch(themeProvider);
 
     return MaterialApp(
-      title: 'YAseen Farm',
+      // الاسم المرئي للمنتج موحَّد على `madjana` — مطابقاً لـandroid:label في
+      // AndroidManifest.xml ولسطح المكتب. كان ثلاثة أسماء لبرنامج واحد:
+      // «YAseen Farm» هنا، و«إدارة المداجن» في main.dart، و«madjana» في الـmanifest.
+      title: 'madjana',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: appScaffoldMessengerKey,
       theme: AppTheme.lightTheme(),
