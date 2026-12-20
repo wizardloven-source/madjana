@@ -9,6 +9,18 @@ import '../datasources/remote/supabase_egg_datasource.dart';
 /// 1. الحفظ دائماً في SQLite أولاً
 /// 2. وضع sync_status = pending
 /// 3. SyncEngine يرفعها لاحقاً
+///
+/// **قيد معروف — رصيد الصحون:**
+/// حفظ الإنتاج هنا لا يحرّك `trays_filled`/`trays_empty` في `inventory_items`
+/// المحلي، رغم أن الإنتاج يستهلك صحوناً فارغة ويملأ أخرى. السبب أن هذه
+/// الحركة يملكها الخادم عبر مشغّل
+/// `trays_on_production_change` في
+/// `supabase/migrations/20261003002900_inventory_trays_tracking.sql`،
+/// والعميل لا يرسل `quantity` لعناصر النظام إطلاقاً.
+///
+/// محاكاة الحركة محلياً كانت ستُطبَّق مرتين عند المزامنة (مرة من هنا ومرة
+/// من المشغّل)، فيختلف رصيد الصحون بين الأجهزة بلا أي رسالة خطأ. التفصيل
+/// الكامل في تعليق `local_database.dart` عند ترحيل v31.
 class EggProductionRepositoryImpl implements EggProductionRepository {
   final EggProductionDao _localDao;
   final SupabaseEggDatasource _remoteDatasource;
@@ -21,7 +33,8 @@ class EggProductionRepositoryImpl implements EggProductionRepository {
 
   @override
   Future<void> saveLocal(EggProductionModel record) async {
-    // الحفظ محلياً فقط (المزامنة تتم عبر SyncEngine)
+    // الحفظ محلياً فقط (المزامنة تتم عبر SyncEngine).
+    // لا مسّ لرصيد الصحون هنا — الخادم مصدر الحقيقة (انظر تعليق الصنف).
     await _localDao.insert(record);
   }
 

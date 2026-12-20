@@ -213,8 +213,9 @@ class _ExpensesScreenState extends ConsumerState<ExpensesScreen> {
                     TextField(
                       controller: bundlesCtrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                          labelText: 'عدد الربطات (الربطة = 100 صحن)'),
+                      decoration: InputDecoration(
+                          labelText:
+                              'عدد الربطات (الربطة = $_traysPerBundle صحن)'),
                       onChanged: (_) => setDialog(() {}),
                     ),
                     const SizedBox(height: 8),

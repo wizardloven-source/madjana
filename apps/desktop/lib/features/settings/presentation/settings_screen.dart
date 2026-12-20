@@ -229,7 +229,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (!mounted) return;
     if (updated != null) setState(() => _farm = updated);
     ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم حفظ عدد البيض في الصينية: $value بيضة (للموبايل)')));
+        SnackBar(content: Text('تم حفظ عدد البيض في الصحن: $value بيضة (للموبايل)')));
   }
 
   Future<void> _saveMortalityRate() async {
@@ -765,7 +765,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _buildSettingField(
                     context,
                     icon: Icons.grid_on_outlined,
-                    label: 'عدد البيض في الصينية',
+                    label: 'عدد البيض في الصحن',
                     initialValue: _eggsPerTrayCtrl.text,
                     onChanged: (v) => setState(() => _eggsPerTrayCtrl.text = v),
                     onSave: _saveEggsPerTray,
@@ -896,13 +896,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         style: Theme.of(context).textTheme.titleMedium),
                   ]),
                   const SizedBox(height: 12),
+                  // اللغة للعرض فقط: التطبيق عربي بالكامل
+                  // (`supportedLocales: [Locale('ar')]`) ولا يوجد أي ملف
+                  // ترجمة. كان هنا `onTap: () {}` فيبدو العنصر قابلاً للنقر
+                  // ويُحبط المستخدم بنقرة لا تفعل شيئاً. أُزيل الإيحاء بدل
+                  // الإبقاء على واجهة كاذبة.
                   ListTile(
                     leading: const Icon(Icons.translate, size: 20),
                     title: const Text('اللغة'),
                     subtitle: Text(_selectedLanguage),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
                     contentPadding: EdgeInsets.zero,
-                    onTap: () {},
                   ),
                   const Divider(),
                   _buildSettingField(

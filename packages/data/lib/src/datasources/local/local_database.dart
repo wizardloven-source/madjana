@@ -1264,8 +1264,30 @@ CREATE TABLE inventory_items (
     }
 
     // v31: مفتاح العنصر النظامي لمخزون صحون/كراتين الكرتون
-    // (trays_empty / trays_filled) — يديره السيرفر عبر triggers الإنتاج
-    // والتخريج والشراء؛ يلزم محلياً للعرض وترشيح المزامنة.
+    // (trays_empty / trays_filled) — يلزم محلياً للعرض وترشيح المزامنة
+    // فقط، ولا يُحتسب رصيده محلياً.
+    //
+    // ─── لماذا لا يُحدَّث رصيد الصحون محلياً (دين معماري معروف) ───
+    // الخادم هو **مصدر الحقيقة الوحيد** لكمية هذين العنصرين: مشغّلات
+    // `supabase/migrations/20261003002900_inventory_trays_tracking.sql`
+    // تعدّل `trays_empty`/`trays_filled` على INSERT/UPDATE/DELETE في
+    // `egg_production` و`egg_dispatch` و`expenses`، بمعادلات
+    // `CEIL(eggs / eggs_per_tray)` و`Δ(bundles) × trays_per_bundle`.
+    //
+    // اشتقاق الرصيد محلياً كان سيُنتج **عدّاً مزدوجاً** مؤكَّداً، لسببين:
+    //   1. `SupabaseInventoryDatasource.updateItem` يُزيل `quantity` من
+    //      الحمولة عمداً (يغيّرها حارس `protect_inventory_quantity` وحده).
+    //   2. `InventoryRepositoryImpl.adjustStock` يدفع الحركة للسيرفر فوراً،
+    //      فيُطبَّق الأثر مرتين: مرة بمشغّل الإنتاج ومرة بحركة المخزون.
+    //
+    // الثمن: خرق مؤقت لمبدأ Offline-First — رصيد الصحون لا يتغيّر بلا
+    // اتصال، ويظهر متأخراً حتى المزامنة التالية. مقبول الآن لأن البديل
+    // (حساب محلي) يفسد الأرقام في كل الحالات لا في حالة الانقطاع فقط.
+    //
+    // **الشرط قبل تنفيذ حساب محلي:** حجب دفع حركة `adjustStock` لعناصر
+    // `system_key != null`، ثم استعمال `EggCalculator.traysForEggs` /
+    // `emptyDeltaFromBundles` (مُختبرة ضد معادلات الخادم في
+    // `packages/core/test/carton_tray_conversion_test.dart`).
     if (oldVersion < 31) {
       if (!await _columnExists(db, 'inventory_items', 'system_key')) {
         await db.execute(

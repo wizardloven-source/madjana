@@ -173,7 +173,7 @@ class SettingsScreen extends ConsumerWidget {
                               '${result.farm.eggsPerCarton}',
                             ),
                             _buildInfoRow(
-                              'عدد البيض في الصينية',
+                              'عدد البيض في الصحن',
                               '${result.farm.eggsPerTray}',
                             ),
                             _buildInfoRow(
