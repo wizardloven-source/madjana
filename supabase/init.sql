@@ -158,15 +158,26 @@ CREATE INDEX IF NOT EXISTS idx_customers_farm ON customers(farm_id);
 -- أما العامل فيظل الزبون محصوراً في مدجنته فقط.
 CREATE OR REPLACE FUNCTION public.customers_scope_guard()
 RETURNS TRIGGER AS $$
+DECLARE
+    -- محرر SQL / service role (بلا سياق مصادقة) يُعامل كمدير نظام حتى
+    -- يمكن تحديث نطاق الزبائن الموجودين مسبقاً من قاعدة البيانات مباشرة.
+    v_is_privileged boolean :=
+        auth.uid() IS NULL
+        OR COALESCE(current_user_role() IN ('manager', 'system_admin'), false);
 BEGIN
-    NEW.is_global := COALESCE(current_user_role() IN ('manager', 'system_admin'), false);
+    IF TG_OP = 'INSERT' THEN
+        NEW.is_global := COALESCE(NEW.is_global, false) AND v_is_privileged;
+    ELSIF NOT v_is_privileged THEN
+        -- غير المدراء لا يغيّرون نطاق الزبون (يبقى كما كان).
+        NEW.is_global := OLD.is_global;
+    END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 DROP TRIGGER IF EXISTS trg_customers_scope_guard ON customers;
 CREATE TRIGGER trg_customers_scope_guard
-    BEFORE INSERT ON customers
+    BEFORE INSERT OR UPDATE ON customers
     FOR EACH ROW EXECUTE FUNCTION public.customers_scope_guard();
 
 CREATE TABLE IF NOT EXISTS egg_production (
@@ -1231,7 +1242,10 @@ CREATE TRIGGER trg_validate_payment_refs
 CREATE OR REPLACE FUNCTION public.guard_customers_total_debt()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF current_setting('app.allow_debt_update', true) IS NULL THEN
+    -- فحص NULL وحده لم يكن كافياً: recalc_customer_debt يُنهي المعاملة بترك
+    -- 'off' في app.allow_debt_update، و'off' ليست NULL ⇒ الحارس يبقى معطّلاً
+    -- لبقية المعاملة ويسمح بأي كتابة على total_debt. الآن 'on' وحدها تفتحه.
+    IF COALESCE(current_setting('app.allow_debt_update', true), '') <> 'on' THEN
         NEW.total_debt := OLD.total_debt;
     END IF;
     RETURN NEW;
@@ -1264,11 +1278,31 @@ BEGIN
         FROM unnest(v_custs) AS t(v)
         WHERE v IS NOT NULL
     LOOP
+        -- total_due مكرَّر في كل صف قسط (كل قسط يحمل قيمة الفاتورة كاملة)،
+        -- فجمعه عبر الصفوف يضاعف الفاتورة بعدد أقساطها. الصحيح: قيمة واحدة
+        -- لكل dispatch_id (MAX) ناقص مجموع المدفوع عليها، والدفعات بلا
+        -- فاتورة تُحسب صفاً صفاً. مطابق لـ phase1_analytics.dart:878-888.
         UPDATE customers
         SET total_debt = COALESCE((
-            SELECT SUM(total_due - amount_paid)
-            FROM payments
-            WHERE customer_id = v_new_cust AND deleted_at IS NULL
+            SELECT SUM(t.due)
+            FROM (
+                SELECT MAX(p.total_due) - SUM(p.amount_paid) AS due
+                FROM payments p
+                WHERE p.customer_id = v_new_cust
+                  AND p.deleted_at IS NULL
+                  AND p.dispatch_id IS NOT NULL
+                GROUP BY p.dispatch_id
+
+                UNION ALL
+
+                SELECT SUM(p.total_due - p.amount_paid) AS due
+                FROM payments p
+                WHERE p.customer_id = v_new_cust
+                  AND p.deleted_at IS NULL
+                  AND p.dispatch_id IS NULL
+                HAVING SUM(p.total_due - p.amount_paid) > 0
+            ) t
+            WHERE t.due > 0
         ), 0),
         updated_at = NOW()
         WHERE id = v_new_cust;
@@ -5060,15 +5094,26 @@ ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS is_global BOOLEAN NOT NULL
 
 CREATE OR REPLACE FUNCTION public.customers_scope_guard()
 RETURNS TRIGGER AS $$
+DECLARE
+    -- محرر SQL / service role (بلا سياق مصادقة) يُعامل كمدير نظام حتى
+    -- يمكن تحديث نطاق الزبائن الموجودين مسبقاً من قاعدة البيانات مباشرة.
+    v_is_privileged boolean :=
+        auth.uid() IS NULL
+        OR COALESCE(current_user_role() IN ('manager', 'system_admin'), false);
 BEGIN
-    NEW.is_global := COALESCE(current_user_role() IN ('manager', 'system_admin'), false);
+    IF TG_OP = 'INSERT' THEN
+        NEW.is_global := COALESCE(NEW.is_global, false) AND v_is_privileged;
+    ELSIF NOT v_is_privileged THEN
+        -- غير المدراء لا يغيّرون نطاق الزبون (يبقى كما كان).
+        NEW.is_global := OLD.is_global;
+    END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 DROP TRIGGER IF EXISTS trg_customers_scope_guard ON public.customers;
 CREATE TRIGGER trg_customers_scope_guard
-    BEFORE INSERT ON public.customers
+    BEFORE INSERT OR UPDATE ON public.customers
     FOR EACH ROW EXECUTE FUNCTION public.customers_scope_guard();
 
 -- إعادة تعريف الدالة لتشمل فرع الزبائن (متطابقة مع UNIFIED)

@@ -5,6 +5,24 @@
 -- وتنفيذاً يدوياً في محرر SQL بعد نسخة احتياطية. لا db push، ولا
 -- --include-all، ولا migration repair، ولا كتابة في schema_migrations.
 --
+-- ⚠️ شرط تنفيذ إلزامي: يُنفَّذ هذا الملف **كمستخدم postgres من محرر SQL
+--    الإداري**، لا من اتصال تطبيق ولا بهوية مستخدم Supabase عادية.
+--    السبب: البند (3) أدناه يُحدِّث كل صفوف public.customers، وفي النسخة
+--    المنشورة يعمل المُشغِّل trg_customers_scope_guard على INSERT **و**
+--    UPDATE معاً (schema_production.sql). ودالته تفحص auth.uid() IS NULL
+--    لتعرف أنها في سياق صيانة إدارية:
+--      * postgres / محرر SQL  ⇒ auth.uid() IS NULL ⇒ بلا تقييد على is_global.
+--      * هوية تطبيق غير إدارية ⇒ قد يدخل فرع NEW.is_global := OLD.is_global.
+--    التنفيذ بهوية تطبيق لا يُتلف البيانات (القيمة لا تتغيّر فعلياً)، لكنه
+--    يجعل نتيجة البند (3) معتمدة على صلاحية المنفِّذ بدل أن تكون حتمية.
+--    لا يُعدَّل أي كود SQL لهذا الشرط — التحقق في الترويسة كافٍ وحده.
+--
+-- ⚠️ تحقّق مسبق مستحسن (لا يعدّل شيئاً، يُظهر الحالة الحيّة للمُشغِّلات):
+--    SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger
+--    WHERE tgrelid = 'public.customers'::regclass AND NOT tgisinternal;
+--    إن ظهر trg_customers_scope_guard بصيغة INSERT فقط فالنسخة الحيّة أقدم
+--    من schema_production.sql، والشرط أعلاه يبقى صحيحاً على أي حال.
+--
 -- يعالج عيبين مترابطين في `customers.total_debt`:
 --
 --   [B1] المُشغِّل يُبطل الحارس بدل أن يُعيده إلى حالته الأولى.
@@ -21,7 +39,7 @@
 --        و`total_due` مكرَّر في كل صف قسط ⇒ فاتورة مليون على 3 أقساط
 --        تُخزَّن 3 ملايين. الصيغة المصحَّحة تُجمِّع بالفاتورة
 --        (dispatch_id) بنفس قاعدة CustomerAnalytics.calculate في
---        packages/core/lib/src/services/phase1_analytics.dart:838-853:
+--        packages/core/lib/src/services/phase1_analytics.dart:878-888:
 --        القيمة = أقصى total_due للفاتورة ناقص مجموع المسدَّد لها،
 --        وتُحتسب فقط إن كانت موجبة. السجلات بلا dispatch_id تُحسب صفاً صفاً.
 --
