@@ -79,7 +79,10 @@ class RevenueModel {
         'description': description,
         'amount': amount,
         'currency': currency.name,
-        if (exchangeRate != null) 'exchange_rate': exchangeRate,
+        // المفتاح يُرسَل دائماً ولو كان null: حذفه عند null يترك سعر الصرف
+        // القديم على الخادم (الخادم يحدّث الأعمدة الموجودة في الحمولة فقط)،
+        // فيصير الإيراد دولاراً بسعر صرف ليرة قديم => تضارب محلي/خادم.
+        'exchange_rate': exchangeRate,
         if (quantity != null) 'quantity': quantity,
         if (unit != null) 'unit': unit,
         if (referenceId != null) 'reference_id': referenceId,

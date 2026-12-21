@@ -130,7 +130,9 @@ class RevenueDao {
         'description': revenue.description,
         'amount': revenue.amount,
         'currency': revenue.currency.name,
-        if (revenue.exchangeRate != null) 'exchange_rate': revenue.exchangeRate,
+        // مفتاح صريح دائماً (ولو null): حذفه يجعل الخادم يحتفظ بسعر الصرف
+        // القديم عند التحويل للدولار، فيتضارب المحلي مع الخادم.
+        'exchange_rate': revenue.exchangeRate,
         if (revenue.quantity != null) 'quantity': revenue.quantity,
         if (revenue.unit != null) 'unit': revenue.unit,
         if (revenue.referenceId != null) 'reference_id': revenue.referenceId,
@@ -176,7 +178,9 @@ class RevenueDao {
         'description': revenue.description,
         'amount': revenue.amount,
         'currency': revenue.currency.name,
-        if (revenue.exchangeRate != null) 'exchange_rate': revenue.exchangeRate,
+        // مفتاح صريح دائماً (ولو null): حذفه يجعل الخادم يحتفظ بسعر الصرف
+        // القديم عند التحويل للدولار، فيتضارب المحلي مع الخادم.
+        'exchange_rate': revenue.exchangeRate,
         if (revenue.quantity != null) 'quantity': revenue.quantity,
         if (revenue.unit != null) 'unit': revenue.unit,
         if (revenue.referenceId != null) 'reference_id': revenue.referenceId,

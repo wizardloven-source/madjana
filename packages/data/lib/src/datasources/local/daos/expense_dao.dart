@@ -106,7 +106,9 @@ class ExpenseDao {
         'description': expense.description,
         'amount': expense.amount,
         'currency': expense.currency.name,
-        if (expense.exchangeRate != null) 'exchange_rate': expense.exchangeRate,
+        // مفتاح صريح دائماً (ولو null): حذفه يجعل الخادم يحتفظ بسعر الصرف
+        // القديم عند التحويل للدولار، فيتضارب المحلي مع الخادم.
+        'exchange_rate': expense.exchangeRate,
         if (expense.cartonBundles != null)
           'carton_bundles': expense.cartonBundles,
       },
@@ -148,7 +150,9 @@ class ExpenseDao {
         'description': expense.description,
         'amount': expense.amount,
         'currency': expense.currency.name,
-        if (expense.exchangeRate != null) 'exchange_rate': expense.exchangeRate,
+        // مفتاح صريح دائماً (ولو null): حذفه يجعل الخادم يحتفظ بسعر الصرف
+        // القديم عند التحويل للدولار، فيتضارب المحلي مع الخادم.
+        'exchange_rate': expense.exchangeRate,
         if (expense.cartonBundles != null)
           'carton_bundles': expense.cartonBundles,
       },

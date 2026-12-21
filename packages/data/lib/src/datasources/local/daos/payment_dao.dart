@@ -48,7 +48,10 @@ class PaymentDao {
         'amount_paid': payment.amountPaid,
         'payment_method': payment.paymentMethod.name,
         'currency': payment.currency.name,
-        if (payment.exchangeRate != null) 'exchange_rate': payment.exchangeRate,
+        // مفتاح صريح دائماً (ولو null): الخادم يبني SET من مفاتيح الحمولة
+        // وحدها، فإن غاب المفتاح على إعادة إرسال INSERT لصف موجود بقي سعر
+        // الصرف القديم فتضارب مع المحلي (نفس عيب م3، موضع خامس فاته الإصلاح).
+        'exchange_rate': payment.exchangeRate,
         'due_date': payment.dueDate?.toIso8601String().split('T').first,
         'notes': payment.notes,
         'manager_id': payment.managerId,

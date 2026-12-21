@@ -75,7 +75,10 @@ class ExpenseModel {
         'description': description,
         'amount': amount,
         'currency': currency.name,
-        if (exchangeRate != null) 'exchange_rate': exchangeRate,
+        // المفتاح يُرسَل دائماً ولو كان null: حذفه عند null يترك سعر الصرف
+        // القديم على الخادم (الخادم يحدّث الأعمدة الموجودة في الحمولة فقط)،
+        // فيصير المصروف دولاراً بسعر صرف ليرة قديم => تضارب محلي/خادم.
+        'exchange_rate': exchangeRate,
         if (cartonBundles != null) 'carton_bundles': cartonBundles,
         'sync_status': syncStatus.name,
         if (createdAt != null) 'created_at': createdAt!.toIso8601String(),
