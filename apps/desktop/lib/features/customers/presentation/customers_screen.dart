@@ -23,6 +23,14 @@ class CustomersScreen extends ConsumerStatefulWidget {
 
 class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   List<CustomerModel> _customers = [];
+
+  /// الذمة المعروضة لكل زبون، محسوبة من المدفوعات نفسها لا من
+  /// `customers.total_debt` المخزَّن. السبب: المخزَّن يُحدَّث بمُشغِّل على
+  /// الخادم فقط، ويجمع `total_due` لكل صف قسط — أي يُضاعف قيمة الفاتورة
+  /// المقسَّطة — وقد يبقى قديماً بلا اتصال. الحساب هنا يطابق
+  /// `CustomerAnalytics.calculate` المستخدم في مركز التحليلات، فيرى المدير
+  /// الرقم نفسه في الشاشتين.
+  Map<String, double> _outstanding = {};
   bool _loading = true;
   String _search = '';
   int _pendingCount = 0;
@@ -53,17 +61,64 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
       await ref.read(syncRepositoryProvider).syncNow(_farmId);
       _pendingCount = await ref.read(syncRepositoryProvider).getPendingCount();
       final customers = await repo.getCustomers(_farmId);
+      final outstanding = await _loadOutstanding(customers);
       if (!mounted) return;
-      setState(() => _customers = customers);
+      setState(() {
+        _customers = customers;
+        _outstanding = outstanding;
+      });
     } catch (e) {
       debugPrint('madjana: customers sync skipped: $e');
       final customers = await repo.getCustomers(_farmId);
+      final outstanding = await _loadOutstanding(customers);
       if (!mounted) return;
-      setState(() => _customers = customers);
+      setState(() {
+        _customers = customers;
+        _outstanding = outstanding;
+      });
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  /// حساب ذمة كل زبون من المدفوعات الفعلية بنفس قاعدة مركز التحليلات.
+  ///
+  /// فشل الحساب لا يُسقط الشاشة: نرجع خريطة فارغة فيُعرض المخزَّن كبديل
+  /// مرئي مع تنبيه صريح في الشريط العلوي (لا نُظهر صفراً كاذباً).
+  Future<Map<String, double>> _loadOutstanding(
+      List<CustomerModel> customers) async {
+    if (customers.isEmpty) return {};
+    try {
+      final payments = await ref
+          .read(paymentRepositoryProvider)
+          .getAll(farmId: _farmId.isEmpty ? null : _farmId);
+      final result = <String, double>{};
+      for (final c in customers) {
+        final id = c.id;
+        if (id == null) continue;
+        result[id] = CustomerAnalytics.calculate(
+          customer: c,
+          dispatches: const [],
+          payments: payments,
+        ).outstanding;
+      }
+      return result;
+    } catch (e) {
+      debugPrint('madjana: customers outstanding calc skipped: $e');
+      return {};
+    }
+  }
+
+  /// الذمة المعروضة: المحسوبة إن توفّرت، وإلا المخزَّنة (مع تمييز بصري).
+  double _debtOf(CustomerModel c) {
+    final id = c.id;
+    if (id != null && _outstanding.containsKey(id)) return _outstanding[id]!;
+    return c.totalDebt;
+  }
+
+  /// هل الرقم المعروض محسوب فعلياً من المدفوعات (لا المخزَّن)؟
+  bool _debtIsDynamic(CustomerModel c) =>
+      c.id != null && _outstanding.containsKey(c.id);
 
   List<CustomerModel> get _filtered {
     if (_search.isEmpty) return _customers;
@@ -215,7 +270,11 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     ref.listen(dataRefreshTickProvider, (_, __) => _load());
     final currency = ref.watch(currencyProvider).value ?? '';
     final totalDebt =
-        _customers.fold<double>(0, (sum, c) => sum + c.totalDebt);
+        _customers.fold<double>(0, (sum, c) => sum + _debtOf(c));
+    // هل يوجد زبون واحد لم يُحسب دينه ديناميكياً؟ حينها الإجمالي يخلط
+    // مصدرين ويجب أن يُعلَن ذلك بدل إظهار رقم يبدو قطعياً.
+    final hasStoredFallback =
+        _customers.any((c) => !_debtIsDynamic(c) && c.totalDebt != 0);
 
     return Padding(
       padding: const EdgeInsets.all(24),
@@ -226,9 +285,22 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
             spacing: 8,
             alignment: WrapAlignment.spaceBetween,
             children: [
-              Chip(
-                label: Text(
-                    'عدد الزبائن: ${_customers.length} - إجمالي الديون: ${totalDebt.toStringAsFixed(2)} $currency'),
+              Tooltip(
+                message: hasStoredFallback
+                    ? 'بعض الزبائن بلا مدفوعات محمَّلة، فدينهم مأخوذ من الرصيد '
+                        'المخزَّن على الخادم — حدِّث لاعتماد الحساب الديناميكي.'
+                    : 'الديون محسوبة من المدفوعات الفعلية (كل فاتورة مرة واحدة).',
+                child: Chip(
+                  avatar: Icon(
+                    hasStoredFallback
+                        ? Icons.info_outline
+                        : Icons.calculate_outlined,
+                    size: 16,
+                  ),
+                  label: Text(
+                      'عدد الزبائن: ${_customers.length} - إجمالي الديون: ${totalDebt.toStringAsFixed(2)} $currency'
+                      '${hasStoredFallback ? ' (جزئياً مخزَّن)' : ''}'),
+                ),
               ),
               if (_pendingCount > 0)
                 Tooltip(
@@ -291,15 +363,32 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     return DataRow(cells: [
                       DataCell(Text(c.name)),
                       DataCell(Text(c.phone)),
-                      DataCell(Text(
-                        '${c.totalDebt.toStringAsFixed(2)} $currency',
-                        style: TextStyle(
-                          color: c.totalDebt > 0
-                              ? Theme.of(context).colorScheme.error
-                              : null,
-                          fontWeight: c.totalDebt > 0
-                              ? FontWeight.w700
-                              : FontWeight.normal,
+                      DataCell(Tooltip(
+                        message: _debtIsDynamic(c)
+                            ? 'محسوبة الآن من المدفوعات: قيمة كل فاتورة ناقص '
+                                'المسدَّد لها.'
+                            : 'الرصيد المخزَّن على الخادم (لا توجد مدفوعات '
+                                'محمَّلة لهذا الزبون بعد).',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${_debtOf(c).toStringAsFixed(2)} $currency',
+                              style: TextStyle(
+                                color: _debtOf(c) > 0
+                                    ? Theme.of(context).colorScheme.error
+                                    : null,
+                                fontWeight: _debtOf(c) > 0
+                                    ? FontWeight.w700
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            if (!_debtIsDynamic(c))
+                              const Padding(
+                                padding: EdgeInsets.only(right: 4),
+                                child: Icon(Icons.info_outline, size: 14),
+                              ),
+                          ],
                         ),
                       )),
                       DataCell(Text(c.notes ?? '-')),
