@@ -44,11 +44,17 @@ class AppSnack {
 }
 
 /// بطاقة حقل رقمي للحقل النشط في لوحة الأرقام
+///
+/// `onTap` اختياري عن قصد. أغلب الاستخدامات تُبدّل الحقل النشط فتمرّره، لكن
+/// بعض الشاشات فيها حقل رقمي واحد فقط لا تُبدَّل إليه حقول أخرى، فلا يوجد
+/// إجراء صحيح لتمريره. في هذه الحالة نتركه `null` كي يُصبح `InkWell` غير
+/// تفاعلي: لا تموّج ولا ردّ فعل على اللمس. تمرير `() {}` بدلاً من ذلك يجعل
+/// البطاقة تبدو قابلة للضغط ثم لا تفعل شيئاً — وهو أسوأ من عدم التفاعل.
 class NumberTile extends StatelessWidget {
   final String label;
   final String value;
   final bool active;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final String? hint;
 
   const NumberTile({
@@ -56,7 +62,7 @@ class NumberTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.active,
-    required this.onTap,
+    this.onTap,
     this.hint,
   });
 

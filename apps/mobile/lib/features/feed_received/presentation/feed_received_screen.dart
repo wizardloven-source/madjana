@@ -265,7 +265,6 @@ class _FeedReceivedScreenState extends ConsumerState<FeedReceivedScreen> {
                   ? _quantity.toInt().toString()
                   : _quantity.toStringAsFixed(2),
               active: true,
-              onTap: () {},
             ),
             const SizedBox(height: 16),
 

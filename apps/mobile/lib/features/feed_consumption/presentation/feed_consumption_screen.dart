@@ -359,7 +359,6 @@ class _FeedConsumptionScreenState extends ConsumerState<FeedConsumptionScreen> {
                   ? '$_bagsCount'
                   : _quantityKg.toStringAsFixed(2),
               active: true,
-              onTap: () {},
             ),
             const SizedBox(height: 16),
 
