@@ -22,6 +22,14 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
   List<FlockModel> _flocks = [];
   bool _loading = true;
 
+  /// رسالة فشل التحميل. `null` يعني نجاح آخر محاولة.
+  ///
+  /// كان الفشل يُبتلع في `catch` مع `debugPrint` فقط، فتظهر للمستخدم شاشة
+  /// «لا توجد عناصر» — وهي كذب: العناصر موجودة لكن القراءة فشلت. الآن
+  /// يُعرض الخطأ مع زر إعادة محاولة، وتُفرَّق الحالة الفارغة الحقيقية عن
+  /// فشل القراءة.
+  String? _error;
+
   String get _farmId => ref.read(authProvider).currentUser?.farmId ?? '';
 
   @override
@@ -31,7 +39,10 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final items = await ref
           .read(inventoryRepositoryProvider)
@@ -46,7 +57,8 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
       });
     } catch (e) {
       debugPrint('madjana: equipment load skipped: $e');
-      // التصفير يبقى على ما كان؛ الشاشة تعرض حالة فارغة قابلة للتجربة.
+      if (!mounted) return;
+      setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -76,10 +88,11 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (_error != null) {
+      return _errorState();
+    }
     if (_items.isEmpty) {
-      return const Center(
-        child: Text('لا توجد عناصر مخزون بعد.\nأضفها من شاشة المخزون.'),
-      );
+      return _emptyState();
     }
 
     final groups = <Widget>[];
@@ -122,15 +135,119 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('العدة والأجهزة', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 4),
-        Text(
-          'الكمية رصيد المخزون العام، وإسناد القطيع للعرض فقط — لا تُحسب كحصة له.',
-          style: Theme.of(context).textTheme.bodySmall,
+        // الترويسة داخل بطاقة لتفصلها بصرياً عن مجموعات العدة، وإلا فهي
+        // تبدو كعنوان عائم لا يخصّ القائمة التي تحته.
+        Card(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                const Icon(Icons.handyman_outlined, size: 28),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('العدة والأجهزة',
+                          style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 4),
+                      Text(
+                        'الكمية رصيد المخزون العام، وإسناد القطيع للعرض فقط — '
+                        'لا تُحسب كحصة له.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'تحديث',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _load,
+                ),
+              ],
+            ),
+          ),
         ),
-        const SizedBox(height: 12),
         ...groups,
       ],
+    );
+  }
+
+  /// حالة فشل القراءة: تُسمّي السبب وتُقدّم إعادة المحاولة.
+  Widget _errorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off,
+                size: 56, color: Theme.of(context).colorScheme.error),
+            const SizedBox(height: 12),
+            Text('تعذّر تحميل العدة',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              'لم تُقرأ بيانات المخزون أو القطعان. لا تُعرض قائمة فارغة هنا '
+              'لأنها ستوهمك بفقدان العدة.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            // التفصيل التقني مطويّ افتراضياً: ينفع للدعم، ولا يُشوّش المستخدم.
+            ExpansionTile(
+              title: const Text('تفاصيل الخطأ', style: TextStyle(fontSize: 13)),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              children: [
+                SelectableText(
+                  _error ?? '',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh),
+              label: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// حالة فارغة حقيقية (قراءة ناجحة بلا بيانات): تُرشد إلى مكان الإضافة.
+  Widget _emptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.handyman_outlined,
+                size: 56, color: Theme.of(context).disabledColor),
+            const SizedBox(height: 12),
+            Text('لا توجد عدة أو أجهزة مسجَّلة',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              'أضف العناصر من شاشة المخزون، ثم أسنِد القطيع لتراها مجمَّعة هنا.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh),
+              label: const Text('تحديث'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -140,17 +257,30 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
     List<InventoryItemModel> items, {
     String? subtitle,
   }) {
+    final countLabel = '${items.length} عنصر';
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
         initiallyExpanded: true,
         leading: Icon(icon),
-        title: Text(title),
+        // العدد في العنوان لا في `trailing`: وضع `Chip` في `trailing` كان
+        // يحجب سهم الطي الذي يضعه `ExpansionTile` هناك، فيفقد المستخدم
+        // الإشارة الوحيدة إلى أن القسم قابل للفتح والطي.
+        title: Row(
+          children: [
+            Flexible(child: Text(title)),
+            const SizedBox(width: 8),
+            Chip(
+              label: Text(countLabel),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
         subtitle: Text(
-          subtitle ?? '${items.length} عنصر',
+          subtitle ?? countLabel,
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        trailing: Chip(label: Text('${items.length}')),
         children: [
           for (final i in items)
             ListTile(
@@ -162,9 +292,34 @@ class _EquipmentScreenState extends ConsumerState<EquipmentScreen> {
                     : 'حد التنبيه: ${NumberFormat('#,##0.##').format(i.lowStockThreshold)}',
                 style: TextStyle(color: i.isLowStock ? Colors.red : null),
               ),
-              trailing: Text(
-                '${NumberFormat('#,##0.##').format(i.quantity)} ${i.unit.label}',
-                style: const TextStyle(fontWeight: FontWeight.bold),
+              trailing: Semantics(
+                label: '${i.name}: '
+                    '${NumberFormat('#,##0.##').format(i.quantity)} ${i.unit.label}',
+                child: Tooltip(
+                  message: i.isLowStock
+                      ? 'الكمية تحت حد التنبيه '
+                          '(${NumberFormat('#,##0.##').format(i.lowStockThreshold)} '
+                          '${i.unit.label})'
+                      : 'الرصيد الحالي: '
+                          '${NumberFormat('#,##0.##').format(i.quantity)} '
+                          '${i.unit.label}',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (i.isLowStock)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4),
+                          child: Icon(Icons.warning_amber_rounded,
+                              size: 16, color: Colors.red),
+                        ),
+                      Text(
+                        '${NumberFormat('#,##0.##').format(i.quantity)} '
+                        '${i.unit.label}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
         ],

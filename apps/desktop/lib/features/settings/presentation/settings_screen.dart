@@ -38,7 +38,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _lowStockAlert = true;
   bool _mortalityAlert = true;
   String _selectedLanguage = 'العربية';
-  late TextEditingController _exchangeRateCtrl;
 
   String get _farmId =>
       widget.farmId ?? ref.read(authProvider).currentUser?.farmId ?? '';
@@ -58,7 +57,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _eggsPerTrayCtrl = TextEditingController();
     _mortalityRateCtrl = TextEditingController();
     _cartonThresholdCtrl = TextEditingController();
-    _exchangeRateCtrl = TextEditingController(text: '1.0');
     _load();
   }
 
@@ -71,7 +69,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _eggsPerTrayCtrl.dispose();
     _mortalityRateCtrl.dispose();
     _cartonThresholdCtrl.dispose();
-    _exchangeRateCtrl.dispose();
     super.dispose();
   }
 
@@ -908,15 +905,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     contentPadding: EdgeInsets.zero,
                   ),
                   const Divider(),
-                  _buildSettingField(
-                    context,
-                    icon: Icons.currency_exchange,
-                    label: 'سعر الصرف (ليرة/دولار)',
-                    initialValue: _exchangeRateCtrl.text,
-                    onChanged: (v) => setState(() => _exchangeRateCtrl.text = v),
-                    onSave: () {},
-                    isNumber: true,
-                    suffix: 'ل.س',
+                  // سعر الصرف ليس إعداداً عاماً في هذا النظام: يُدخَل مع كل
+                  // عملية دفع/مصروف عند اختيار الليرة، ويُخزَّن مع السجل نفسه
+                  // ليُحفظ أثر التحويل زمنياً. كان هنا حقل قابل للتحرير مع
+                  // `onSave: () {}` — أي زر «حفظ» لا يحفظ شيئاً — فيبدو
+                  // الإعداد نافذاً ويُحبط المستخدم. أُزيل الإيحاء الكاذب
+                  // وأُبقي الشرح في موضعه بدل زر معطَّل بلا سبب مفهوم.
+                  ListTile(
+                    leading: const Icon(Icons.currency_exchange, size: 20),
+                    title: const Text('سعر الصرف (ليرة/دولار)'),
+                    subtitle: const Text(
+                        'يُدخَل مع كل عملية بالليرة (قبض، مصروف، إيراد) '
+                        'ويُحفظ مع السجل نفسه — لا قيمة عامة تُحفظ هنا.',
+                        style: TextStyle(color: Colors.grey, fontSize: 12)),
+                    contentPadding: EdgeInsets.zero,
                   ),
                 ],
               ),

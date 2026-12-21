@@ -432,7 +432,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
     // `p.isPaid` خاص بسجل القبض الواحد، والفاتورة قد تكون مقسّطة على عدة
     // سجلات ⇒ عدّ السجلات يضاعف عدد "الفواتير المتأخرة". نعدّ الفواتير
-    // (أعما�� الـ dispatch) مرة واحدة: مدفوعة كلياً أو فيها قسط متأخر.
+    // (أعمدة الـ dispatch) مرة واحدة: مدفوعة كلياً أو فيها قسط متأخر.
     final nowTs = DateTime.now();
     final invoicePaid = <String, double>{};
     final invoiceDue = <String, double>{};
