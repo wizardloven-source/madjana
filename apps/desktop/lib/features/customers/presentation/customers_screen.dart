@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
 import '../../../core/providers.dart';
 import '../../../core/shell_state.dart';
+import '../../../shared/widgets/discard_changes_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 
 /// شاشة إدارة الزبائن - للمدير فقط
@@ -136,41 +137,53 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+        builder: (ctx, setDialogState) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان مدخلات غير محفوظة.
+          // يُقارن الحقل الحالي بالأصل، فالحوار النظيف يُغلق فوراً بلا سؤال.
+          isDirty: () =>
+              nameCtrl.text.trim() != (customer?.name ?? '') ||
+              phoneCtrl.text.trim() != (customer?.phone ?? '') ||
+              notesCtrl.text.trim() != (customer?.notes ?? '') ||
+              isGlobal != (customer?.isGlobal ?? false),
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: Text(customer == null ? 'زبون جديد' : 'تعديل الزبون'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'اسم الزبون'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration:
-                      const InputDecoration(labelText: 'رقم الهاتف'),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notesCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'ملاحظات (اختياري)'),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: isGlobal,
-                  onChanged: (v) => setDialogState(() => isGlobal = v),
-                  title: const Text('مرئي لكل المداجن (زبون عام)'),
-                  subtitle: Text(isGlobal
-                      ? 'يظهر في كل المداجن ويمكن التخريج له منها'
-                      : 'مرتبط بهذه المدجنة فقط'),
-                ),
-              ],
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'اسم الزبون'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'رقم الهاتف'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'ملاحظات (اختياري)'),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: isGlobal,
+                    onChanged: (v) => setDialogState(() => isGlobal = v),
+                    title: const Text('مرئي لكل المداجن (زبون عام)'),
+                    subtitle: Text(isGlobal
+                        ? 'يظهر في كل المداجن ويمكن التخريج له منها'
+                        : 'مرتبط بهذه المدجنة فقط'),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -188,6 +201,7 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
               child: const Text('حفظ'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -298,7 +312,8 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     size: 16,
                   ),
                   label: Text(
-                      'عدد الزبائن: ${_customers.length} - إجمالي الديون: ${totalDebt.toStringAsFixed(2)} $currency'
+                      // فواصل آلاف موحّدة مع Formatters (كانت 12345.67 بلا فاصل).
+                      'عدد الزبائن: ${_customers.length} - إجمالي الديون: ${Formatters.formatNumber(totalDebt)} $currency'
                       '${hasStoredFallback ? ' (جزئياً مخزَّن)' : ''}'),
                 ),
               ),
@@ -372,15 +387,19 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              '${_debtOf(c).toStringAsFixed(2)} $currency',
-                              style: TextStyle(
-                                color: _debtOf(c) > 0
-                                    ? Theme.of(context).colorScheme.error
-                                    : null,
-                                fontWeight: _debtOf(c) > 0
-                                    ? FontWeight.w700
-                                    : FontWeight.normal,
+                            // Flexible + ellipsis: يمنع تجاوز الخلية في RTL.
+                            Flexible(
+                              child: Text(
+                                '${Formatters.formatNumber(_debtOf(c))} $currency',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _debtOf(c) > 0
+                                      ? Theme.of(context).colorScheme.error
+                                      : null,
+                                  fontWeight: _debtOf(c) > 0
+                                      ? FontWeight.w700
+                                      : FontWeight.normal,
+                                ),
                               ),
                             ),
                             if (!_debtIsDynamic(c))

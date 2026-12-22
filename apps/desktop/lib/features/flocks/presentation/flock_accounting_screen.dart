@@ -296,17 +296,17 @@ class _FlockAccountingScreenState
                           Icons.egg_alt, Colors.teal),
                       _StatTile(
                           'المستحق',
-                          '$currency ${totalDue.toStringAsFixed(2)}',
+                          '$currency ${Formatters.formatMoney(totalDue)}',
                           Icons.receipt_long,
                           Colors.indigo),
                       _StatTile(
                           'المحصّل',
-                          '$currency ${totalPaid.toStringAsFixed(2)}',
+                          '$currency ${Formatters.formatMoney(totalPaid)}',
                           Icons.paid,
                           Colors.green),
                       _StatTile(
                           'المستحق عليه',
-                          '$currency ${outstanding.toStringAsFixed(2)}',
+                          '$currency ${Formatters.formatMoney(outstanding)}',
                           Icons.hourglass_top,
                           outstanding > 0 ? Colors.orange : Colors.green),
                     ],
@@ -343,39 +343,39 @@ class _FlockAccountingScreenState
                         children: [
                           _SummaryRow(
                             'إيرادات الأرصدة الافتتاحية',
-                            '$currency ${obRevenues.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(obRevenues)}',
                           ),
                           const Divider(),
                           _SummaryRow(
                             'إيرادات الفترة الحالية',
-                            '$currency ${totalDue.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(totalDue)}',
                           ),
                           const Divider(),
                           _SummaryRow(
                             'الإجمالي',
-                            '$currency ${grandRevenues.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(grandRevenues)}',
                             bold: true,
                           ),
                           const Divider(),
                           _SummaryRow(
                             'المدفوعات الأرصدة',
-                            '$currency ${obPayments.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(obPayments)}',
                           ),
                           const Divider(),
                           _SummaryRow(
                             'المدفوعات الفترية',
-                            '$currency ${totalPaid.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(totalPaid)}',
                           ),
                           const Divider(),
                           _SummaryRow(
                             'المدفوعات الإجمالية',
-                            '$currency ${grandPaid.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(grandPaid)}',
                             bold: true,
                           ),
                           const Divider(),
                           _SummaryRow(
                             'المتبقي',
-                            '$currency ${grandOutstanding.toStringAsFixed(2)}',
+                            '$currency ${Formatters.formatMoney(grandOutstanding)}',
                             bold: true,
                             highlight: grandOutstanding > 0,
                           ),
@@ -496,11 +496,11 @@ class _FlockAccountingScreenState
                                   '${dispDate.year}/${dispDate.month}/${dispDate.day}')),
                               DataCell(Text(name)),
                               DataCell(Text(
-                                  '$currency ${due.toStringAsFixed(2)}')),
+                                  '$currency ${Formatters.formatMoney(due)}')),
                               DataCell(Text(
-                                  '$currency ${paid.toStringAsFixed(2)}')),
+                                  '$currency ${Formatters.formatMoney(paid)}')),
                               DataCell(Text(
-                                  '$currency ${remaining.toStringAsFixed(2)}',
+                                  '$currency ${Formatters.formatMoney(remaining)}',
                                   style: TextStyle(
                                     fontWeight: FontWeight.w700,
                                     color: remaining > 0.01
@@ -716,9 +716,9 @@ class _OpeningBalanceCard extends StatelessWidget {
             _OBItem('نفوق', '${opening.mortalityCount}'),
             _OBItem('علف', '${opening.feedConsumedKg.toStringAsFixed(1)} كغ'),
             _OBItem('إيرادات',
-                '$currency ${opening.totalRevenues.toStringAsFixed(2)}'),
+                '$currency ${Formatters.formatMoney(opening.totalRevenues)}'),
             _OBItem('مدفوعات',
-                '$currency ${opening.totalPayments.toStringAsFixed(2)}'),
+                '$currency ${Formatters.formatMoney(opening.totalPayments)}'),
             if (opening.sections.isNotEmpty) ...[
               const SizedBox(width: 8),
               _OBItem('عدد العنابر', '${opening.sections.length}'),

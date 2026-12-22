@@ -281,7 +281,7 @@ class _RevenueScreenState extends ConsumerState<RevenueScreen> {
                         ),
                         child: Text(
                           'الإجمالي: ${Formatters.formatCurrency(double.parse(quantityCtrl.text.trim()) * double.parse(unitPriceCtrl.text.trim()))} ${inputSymbol(currency)} '
-                          '(${quantityCtrl.text.trim()} × ${double.parse(unitPriceCtrl.text.trim()).toStringAsFixed(2)})',
+                          '(${quantityCtrl.text.trim()} × ${Formatters.formatMoney(double.parse(unitPriceCtrl.text.trim()))})',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                               fontSize: 14, fontWeight: FontWeight.w700),
@@ -320,7 +320,7 @@ class _RevenueScreenState extends ConsumerState<RevenueScreen> {
                         ),
                         child: Text(
                           'الإجمالي: ${Formatters.formatCurrency(double.parse(areaCtrl.text.trim()) * double.parse(unitPriceCtrl.text.trim()))} ${inputSymbol(currency)} '
-                          '(${areaCtrl.text.trim()} م² × ${double.parse(unitPriceCtrl.text.trim()).toStringAsFixed(2)})',
+                          '(${areaCtrl.text.trim()} م² × ${Formatters.formatMoney(double.parse(unitPriceCtrl.text.trim()))})',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                               fontSize: 14, fontWeight: FontWeight.w700),
@@ -385,7 +385,7 @@ class _RevenueScreenState extends ConsumerState<RevenueScreen> {
                         ),
                         child: Text(
                           'الإجمالي: ${Formatters.formatCurrency(double.parse(quantityCtrl.text.trim()) * double.parse(unitPriceCtrl.text.trim()))} ${inputSymbol(currency)} '
-                          '(${quantityCtrl.text.trim()} × ${double.parse(unitPriceCtrl.text.trim()).toStringAsFixed(2)})',
+                          '(${quantityCtrl.text.trim()} × ${Formatters.formatMoney(double.parse(unitPriceCtrl.text.trim()))})',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                               fontSize: 14, fontWeight: FontWeight.w700),

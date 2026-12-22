@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/design_tokens.dart';
 import '../../../core/providers.dart';
 import '../../../shared/widgets/date_picker_field.dart';
+import '../../../shared/widgets/discard_changes_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../reference_data/providers/reference_data_provider.dart';
 import '../../analytics/providers/analytics_providers.dart';
@@ -105,7 +106,17 @@ class _FlockManagementScreenState extends ConsumerState<FlockManagementScreen> {
       builder: (ctx) {
         var saving = false;
         return StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
+          builder: (ctx, setDialogState) => UnsavedChangesGuard(
+            // يمنع الرجوع من إغلاق حوار قطيع جديد قبل حفظه.
+            isDirty: () =>
+                !saving &&
+                (breedCtrl.text.trim().isNotEmpty ||
+                    countCtrl.text.trim().isNotEmpty ||
+                    sectionsCtrl.text.trim().isNotEmpty),
+            onDiscard: () {
+              if (!saving) Navigator.pop(ctx);
+            },
+            child: AlertDialog(
             title: const Text('إضافة قطيع جديد'),
             content: SingleChildScrollView(
               child: Column(
@@ -176,6 +187,7 @@ class _FlockManagementScreenState extends ConsumerState<FlockManagementScreen> {
               ),
             ],
           ),
+          ),
         );
       },
     );
@@ -189,15 +201,26 @@ class _FlockManagementScreenState extends ConsumerState<FlockManagementScreen> {
       builder: (ctx) {
         var saving = false;
         return StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
+          builder: (ctx, setDialogState) => UnsavedChangesGuard(
+            // يمنع الرجوع من إغلاق الحوار وفقدان العدد المعدّل.
+            // أثناء الحفظ لا يُغلق الحوار إطلاقاً (onDiscard يتجاهل النداء).
+            isDirty: () =>
+                !saving && countCtrl.text.trim() != '${flock.currentCount}',
+            onDiscard: () {
+              if (!saving) Navigator.pop(ctx);
+            },
+            child: AlertDialog(
             title: const Text('تعديل القطيع'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('سلالة: ${flock.breed}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 12),
-                TextField(controller: countCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'العدد الحالي')),
-              ],
+            // تمرير رأسي: لوحة المفاتيح تقلّص المساحة المتاحة للحوار.
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('سلالة: ${flock.breed}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  TextField(controller: countCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'العدد الحالي')),
+                ],
+              ),
             ),
             actions: [
               TextButton(
@@ -243,6 +266,7 @@ class _FlockManagementScreenState extends ConsumerState<FlockManagementScreen> {
                     : const Text('حفظ'),
               ),
             ],
+          ),
           ),
         );
       },

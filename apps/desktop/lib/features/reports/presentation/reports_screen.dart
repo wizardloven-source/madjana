@@ -203,9 +203,9 @@ final mortDailyRate = FarmAnalytics.dailyMortalityRate(
               'المخزون الحالي يكفي (يوم)',
               feedDaysLeft == null ? 'غير معروف' : feedDaysLeft.toStringAsFixed(1)
             ],
-            ['إجمالي المبيعات (المستحق)', totalDue.toStringAsFixed(2)],
-            ['المقبوضات', totalCollected.toStringAsFixed(2)],
-            ['المبالغ المستحقة', outstanding.toStringAsFixed(2)],
+            ['إجمالي المبيعات (المستحق)', Formatters.formatMoney(totalDue)],
+            ['المقبوضات', Formatters.formatMoney(totalCollected)],
+            ['المبالغ المستحقة', Formatters.formatMoney(outstanding)],
           ],
         );
         if (!context.mounted) return;

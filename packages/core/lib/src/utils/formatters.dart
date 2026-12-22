@@ -31,6 +31,17 @@ class Formatters {
     return formatWeight(kg);
   }
 
+  /// تنسيق المبالغ المالية: فاصل آلاف + خانتان عشريتان دائماً.
+  /// يختلف عن [formatNumber] ذي الكسور المتغيّرة، وعن [formatCurrency]
+  /// الذي يلحق الرمز ويكتفي بخانتين بدون فواصل عشرية ظاهرة.
+  /// القيم غير الصالحة (null/NaN/Infinity) تُعرض '0.00' بدل رمي استثناء.
+  static String formatMoney(num? value, {String? locale}) {
+    final pattern = NumberFormat('#,##0.00', locale);
+    if (value == null) return pattern.format(0);
+    if (!value.isFinite) return pattern.format(0);
+    return pattern.format(value);
+  }
+
   /// تنسيق العملة (الدولار هو الأساسي)
   static String formatCurrency(double amount, {String symbol = '\$'}) {
     return '${formatNumber(amount)} $symbol';

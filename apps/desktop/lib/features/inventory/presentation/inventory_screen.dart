@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:core/core.dart';
 import '../../../core/providers.dart';
 import '../../../core/shell_state.dart';
+import '../../../shared/widgets/discard_changes_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import 'package:data/data.dart';
 
@@ -196,13 +197,21 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
+        builder: (ctx, setDialog) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان تسوية غير محفوظة.
+          isDirty: () =>
+              qtyCtrl.text.trim().isNotEmpty ||
+              reasonCtrl.text.trim().isNotEmpty,
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: const Text('تسوية رصيد المخزون'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: true, label: Text('إضافة (+)')),
@@ -239,7 +248,8 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                   controller: reasonCtrl,
                   decoration: const InputDecoration(labelText: 'السبب'),
                 ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
@@ -270,6 +280,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
             ),
           ],
         ),
+        ),
       ),
     );
     if (saved == true) _load();
@@ -290,13 +301,26 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
+        builder: (ctx, setDialog) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان تعديلات غير محفوظة.
+          // حقل الكمية يبدأ بقيمة (0/المخزّنة) فلا يُعدّ تعديلاً بذاته.
+          isDirty: () =>
+              nameCtrl.text.trim() != (item?.name ?? '') ||
+              notesCtrl.text.trim() != (item?.notes ?? '') ||
+              unit != (item?.unit ?? InventoryUnit.piece) ||
+              qtyCtrl.text.trim() != (item?.quantity.toString() ?? '0') ||
+              thresholdCtrl.text.trim() !=
+                  (item?.lowStockThreshold.toString() ?? '5'),
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: Text(item == null ? 'عنصر جديد' : 'تعديل العنصر'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'اسم العنصر'),
@@ -342,14 +366,15 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ملاحظات (اختياري)',
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'ملاحظات (اختياري)',
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
@@ -369,6 +394,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               child: const Text('حفظ'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -408,36 +434,45 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          return AlertDialog(
+          return UnsavedChangesGuard(
+            // يمنع Esc/الرجوع من إغلاق الحوار وفقدان كمية/ملاحظة غير محفوظة.
+            isDirty: () =>
+                qtyCtrl.text.trim().isNotEmpty ||
+                noteCtrl.text.trim().isNotEmpty,
+            onDiscard: () => Navigator.pop(ctx, false),
+            child: AlertDialog(
             title: Text(isInput ? 'إدخال إلى المخزون' : 'إخراج من المخزون'),
             content: SizedBox(
               width: 340,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${item.name} — المتوفر: ${item.quantity} ${item.unit.label}',
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: qtyCtrl,
-                    autofocus: true,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+              // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${item.name} — المتوفر: ${item.quantity} ${item.unit.label}',
                     ),
-                    decoration: InputDecoration(
-                      labelText: 'الكمية',
-                      errorText: err,
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: qtyCtrl,
+                      autofocus: true,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'الكمية',
+                        errorText: err,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'ملاحظة (اختياري)',
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ملاحظة (اختياري)',
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -472,6 +507,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                 child: const Text('تسجيل'),
               ),
             ],
+          ),
           );
         },
       ),

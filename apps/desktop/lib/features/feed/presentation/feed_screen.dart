@@ -489,7 +489,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     return Tooltip(
       message:
           'الإجمالي: ${Formatters.formatCurrency(r.totalPrice!)}',
-      child: Text('${r.pricePerKg!.toStringAsFixed(2)} / كغ'),
+              child: Text(' / كغ'),
     );
   }
 
@@ -695,7 +695,9 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   }
 
                   if (!mounted) return;
-                  Navigator.pop(dialogContext);
+                  // حارس مستقل لسياق الحوار: `mounted` أعلاه يخصّ
+                  // State.context لا dialogContext.
+                  if (dialogContext.mounted) Navigator.pop(dialogContext);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text(
@@ -761,8 +763,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               _feedTypeLabel(r.feedType),
               r.supplier ?? '',
               r.invoiceNumber ?? '',
-              r.pricePerKg?.toStringAsFixed(2) ?? '',
-              r.totalPrice?.toStringAsFixed(2) ?? '',
+              r.pricePerKg == null ? '' : Formatters.formatMoney(r.pricePerKg),
+              r.totalPrice == null ? '' : Formatters.formatMoney(r.totalPrice),
             ],
         ];
       }

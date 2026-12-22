@@ -401,6 +401,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         return;
       }
 
+      // حارس بعد await: الشاشة قد تُغلق قبل ظهور الحوار.
+      if (!mounted) return;
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -459,6 +461,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     if (ok != true) return;
 
+    // حارس بعد await الحوار: تجنّب استخدام context ميت.
+    if (!mounted) return;
     try {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('جاري رفع النسخة الاحتياطية...')));
@@ -575,6 +579,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     if (ok != true) return;
 
+    // حارس بعد await الحوار الأول: قد تُغلق الشاشة قبل الحوار الثاني.
+    if (!mounted) return;
     final ok2 = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(

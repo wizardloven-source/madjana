@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
 import '../../../core/providers.dart';
+import '../../../shared/widgets/discard_changes_dialog.dart';
 
 class MedicinesScreen extends ConsumerStatefulWidget {
   const MedicinesScreen({super.key});
@@ -54,38 +55,48 @@ class _MedicinesScreenState extends ConsumerState<MedicinesScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
+        builder: (ctx, setDialog) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان دواء غير محفوظ.
+          isDirty: () =>
+              nameCtrl.text.trim().isNotEmpty ||
+              selectedType != MedicationType.drug ||
+              withdrawalCtrl.text.trim() != '0',
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: const Text('إضافة دواء'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'اسم الدواء'),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<MedicationType>(
-                  value: selectedType,
-                  decoration: const InputDecoration(labelText: 'النوع'),
-                  items: MedicationType.values
-                      .map((t) => DropdownMenuItem(
-                          value: t, child: Text(_typeLabel(t))))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDialog(() => selectedType = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: withdrawalCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'أيام السحب'),
-                ),
-              ],
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'اسم الدواء'),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<MedicationType>(
+                    value: selectedType,
+                    decoration: const InputDecoration(labelText: 'النوع'),
+                    items: MedicationType.values
+                        .map((t) => DropdownMenuItem(
+                            value: t, child: Text(_typeLabel(t))))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialog(() => selectedType = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: withdrawalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'أيام السحب'),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -100,6 +111,7 @@ class _MedicinesScreenState extends ConsumerState<MedicinesScreen> {
               child: const Text('حفظ'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -128,38 +140,48 @@ class _MedicinesScreenState extends ConsumerState<MedicinesScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
+        builder: (ctx, setDialog) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان تعديلات غير محفوظة.
+          isDirty: () =>
+              nameCtrl.text.trim() != med.name ||
+              selectedType != med.type ||
+              withdrawalCtrl.text.trim() != '${med.withdrawalDays}',
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: const Text('تعديل الدواء'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'اسم الدواء'),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<MedicationType>(
-                  value: selectedType,
-                  decoration: const InputDecoration(labelText: 'النوع'),
-                  items: MedicationType.values
-                      .map((t) => DropdownMenuItem(
-                          value: t, child: Text(_typeLabel(t))))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setDialog(() => selectedType = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: withdrawalCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration:
-                      const InputDecoration(labelText: 'أيام السحب'),
-                ),
-              ],
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'اسم الدواء'),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<MedicationType>(
+                    value: selectedType,
+                    decoration: const InputDecoration(labelText: 'النوع'),
+                    items: MedicationType.values
+                        .map((t) => DropdownMenuItem(
+                            value: t, child: Text(_typeLabel(t))))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialog(() => selectedType = v);
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: withdrawalCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        const InputDecoration(labelText: 'أيام السحب'),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -174,6 +196,7 @@ class _MedicinesScreenState extends ConsumerState<MedicinesScreen> {
               child: const Text('حفظ'),
             ),
           ],
+        ),
         ),
       ),
     );

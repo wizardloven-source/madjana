@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:core/core.dart';
 import '../../../core/providers.dart';
+import '../../../shared/widgets/discard_changes_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 
 /// شاشة إدارة المستخدمين (العاملين) - للمدير
@@ -121,13 +122,24 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
+        builder: (ctx, setDialog) => UnsavedChangesGuard(
+          // يمنع Esc/الرجوع من إغلاق الحوار وفقدان مستخدم غير محفوظ
+          // (يشمل الرمز السري الذي لا يُستعاد بعد الإغلاق).
+          isDirty: () =>
+              nameCtrl.text.trim() != (user?.name ?? '') ||
+              phoneCtrl.text.trim() != (user?.phone ?? '') ||
+              pinCtrl.text.trim().isNotEmpty ||
+              role != (user == null ? UserRole.worker : user.role),
+          onDiscard: () => Navigator.pop(ctx, false),
+          child: AlertDialog(
           title: Text(user == null ? 'مستخدم جديد' : 'تعديل المستخدم'),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            // تمرير رأسي: يمنع RenderFlex overflow في النوافذ القصيرة.
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
@@ -191,9 +203,10 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                     if (_canSetRole(user, v)) setDialog(() => role = v);
                   },
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
-          ),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
@@ -212,6 +225,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
               child: const Text('حفظ'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -250,7 +264,11 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final pinCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => UnsavedChangesGuard(
+        // يمنع Esc/الرجوع من إغلاق حوار إعادة تعيين الرمز قبل حفظه.
+        isDirty: () => pinCtrl.text.trim().isNotEmpty,
+        onDiscard: () => Navigator.pop(ctx, false),
+        child: AlertDialog(
         title: Text('إعادة تعيين PIN - ${user.name}'),
         content: TextField(
           controller: pinCtrl,
@@ -275,6 +293,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
             child: const Text('تعيين'),
           ),
         ],
+      ),
       ),
     );
     if (ok != true) return;
